@@ -16,6 +16,10 @@ namespace NTDExt
     
     // 恢复指定 PID 的进程（调用 ntdll.NtResumeProcess）
     bool ResumeProcess(DWORD pid);
+
+    // 备选：按线程逐个挂起/恢复（NtSuspendProcess 失败时使用）
+    bool SuspendProcessByThreads(DWORD pid);
+    bool ResumeProcessByThreads(DWORD pid);
     
     // 通过遍历线程终止进程（TerminateThread，绕过反杀钩子）
     bool KillProcessByThread(DWORD pid);

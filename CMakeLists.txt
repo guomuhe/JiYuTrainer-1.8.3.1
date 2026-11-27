@@ -1,6 +1,19 @@
 cmake_minimum_required(VERSION 3.16)
 project(JiYuTrainer LANGUAGES C CXX)
 
+# =============================================================================
+# 体积优化开关（默认开启）
+# 关闭方式：cmake -DENABLE_SIZE_OPT=OFF ...
+# 说明：
+#   -Os                    以体积优先，实测比 -O2/-O3 小 15%~30%
+#   -ffunction-sections
+#   -fdata-sections        配合 --gc-sections 回收未引用的函数/数据
+#   -s                     链接时剥离符号表（不影响运行）
+#   -flto                  跨编译单元优化（对 MinGW 体积收益明显）
+# 注入 DLL 仍保持 -static，运行时无外部依赖，剥离符号不影响导出函数。
+# =============================================================================
+option(ENABLE_SIZE_OPT "Enable size-oriented compile and link optimization" ON)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
@@ -45,6 +58,23 @@ endif()
 # （目标进程目录里没有这些 DLL，LoadLibrary 会失败 126）
 if(MINGW)
     add_link_options(-static)
+endif()
+
+# 体积优化：仅在 MinGW 且开关打开时生效，不影响 MSVC / 调试构建
+if(ENABLE_SIZE_OPT AND MINGW)
+    add_compile_options(
+        -Os
+        -ffunction-sections
+        -fdata-sections
+        -fno-unwind-tables
+        -fno-asynchronous-unwind-tables
+    )
+    add_link_options(
+        -s
+        -Wl,--gc-sections
+        -Wl,--strip-all
+    )
+    message(STATUS "[JiYuTrainer] size optimization: ON (-Os + gc-sections + strip)")
 endif()
 
 # 全局预处理器定义

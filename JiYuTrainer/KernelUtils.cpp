@@ -60,6 +60,34 @@ BOOL KForceKill(DWORD pid, NTSTATUS *pStatus)
 	else currentLogger->LogWarn(L"驱动未加载！");
 	return false;
 }
+BOOL KFSuspendProcess(DWORD pid)
+{
+	if (XDriverLoaded())
+	{
+		DWORD ReturnLength = 0;
+		ULONG_PTR pidb = pid;
+		if (DeviceIoControl(hKDrv, CTL_SUSPEND_PROCESS, &pidb, sizeof(ULONG_PTR), NULL, 0, &ReturnLength, NULL))
+			return TRUE;
+		currentLogger->LogError(L"DeviceIoControl CTL_SUSPEND_PROCESS 错误：%d", GetLastError());
+	}
+	else currentLogger->LogWarn(L"驱动未加载，无法使用驱动层挂起");
+	return FALSE;
+}
+
+BOOL KFResumeProcess(DWORD pid)
+{
+	if (XDriverLoaded())
+	{
+		DWORD ReturnLength = 0;
+		ULONG_PTR pidb = pid;
+		if (DeviceIoControl(hKDrv, CTL_RESUME_PROCESS, &pidb, sizeof(ULONG_PTR), NULL, 0, &ReturnLength, NULL))
+			return TRUE;
+		currentLogger->LogError(L"DeviceIoControl CTL_RESUME_PROCESS 错误：%d", GetLastError());
+	}
+	else currentLogger->LogWarn(L"驱动未加载，无法使用驱动层恢复");
+	return FALSE;
+}
+
 BOOL KFSendDriverinitParam(bool isXp, bool isWin7, ULONG sysBulidVer) {
 	if (XDriverLoaded())
 	{

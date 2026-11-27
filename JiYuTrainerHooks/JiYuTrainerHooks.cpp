@@ -137,6 +137,8 @@ fnFilterConnectCommunicationPort faFilterConnectCommunicationPort = NULL;
 
 
 bool loaded = false;
+// 静默拦截关机：由主程序通过 hk:nosd:1 开启，开启后所有关机/重启调用直接拒绝且不弹确认框
+bool g_silentNoShutdown = false;
 
 HHOOK g_hhook = NULL;
 
@@ -370,6 +372,10 @@ void VHandleMsg(LPWSTR buff) {
 				SendMessage(hWndMsgCenter, WM_COMMAND, IDC_SW_STATUS_RB_FLASH, 0);
 			}
 			else if (arr[1] == L"ckend") VManualQuit();
+			else if (arr[1] == L"nosd" && arr.size() >= 3) {
+				g_silentNoShutdown = (arr[2] == L"1");
+				VOutPutStatus(L"[V] 静默拦截关机 %s", g_silentNoShutdown ? L"已开启" : L"已关闭");
+			}
 			else if (arr[1] == L"path" && arr.size() >= 4) {
 				wcscpy_s(mainFullPath, arr[2].c_str());
 				wcscat_s(mainFullPath, L":");
@@ -1357,6 +1363,11 @@ BOOL WINAPI hkBringWindowToTop(HWND hWnd)
 	return faBringWindowToTop(hWnd);
 }
 BOOL WINAPI hkExitWindowsEx(UINT uFlags, DWORD dwReason) {
+	if (g_silentNoShutdown) {
+		// 静默拦截：不弹确认框，直接拒绝，避免远程关机在用户不在场时生效
+		SetLastError(ERROR_ACCESS_DENIED);
+		return FALSE;
+	}
 	const wchar_t* op = L"";
 	if((uFlags & EWX_POWEROFF) == EWX_POWEROFF) op = L"关闭您的计算机";
 	else if ((uFlags & EWX_REBOOT) == EWX_REBOOT) op = L"重启您的计算机";

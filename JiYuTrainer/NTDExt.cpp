@@ -119,6 +119,54 @@ bool ResumeProcess(DWORD pid)
     return NT_SUCCESS(status);
 }
 
+// 按线程逐个挂起（备选方案；NtSuspendProcess 被拦截时仍可生效）
+bool SuspendProcessByThreads(DWORD pid)
+{
+    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (hSnap == INVALID_HANDLE_VALUE) return false;
+
+    bool any = false;
+    THREADENTRY32 te = { sizeof(te) };
+    if (Thread32First(hSnap, &te))
+    {
+        do {
+            if (te.th32OwnerProcessID != pid) continue;
+            HANDLE hThread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+            if (hThread)
+            {
+                if (SuspendThread(hThread) != (DWORD)-1) any = true;
+                CloseHandle(hThread);
+            }
+        } while (Thread32Next(hSnap, &te));
+    }
+    CloseHandle(hSnap);
+    return any;
+}
+
+// 按线程逐个恢复（与 SuspendProcessByThreads 成对使用）
+bool ResumeProcessByThreads(DWORD pid)
+{
+    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (hSnap == INVALID_HANDLE_VALUE) return false;
+
+    bool any = false;
+    THREADENTRY32 te = { sizeof(te) };
+    if (Thread32First(hSnap, &te))
+    {
+        do {
+            if (te.th32OwnerProcessID != pid) continue;
+            HANDLE hThread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+            if (hThread)
+            {
+                if (ResumeThread(hThread) != (DWORD)-1) any = true;
+                CloseHandle(hThread);
+            }
+        } while (Thread32Next(hSnap, &te));
+    }
+    CloseHandle(hSnap);
+    return any;
+}
+
 bool KillProcessByThread(DWORD pid)
 {
     HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);

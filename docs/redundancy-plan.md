@@ -1,4 +1,4 @@
-# JiYuTrainer v1.8.3.5 功能冗余（降级）方案
+# JiYuTrainer v1.8.3.6 功能冗余（降级）方案
 
 > 目标：每个功能都不是“一条路走到黑”，而是 **主方案 → 备选方案 → 兜底方案** 的链式执行，
 > 任一层失败都能自动降级并把失败原因上报，避免出现“点了没反应、也不知道为什么”的情况。
@@ -194,3 +194,42 @@ OpResult RunChain(TrainerWorkerOp op, std::vector<Attempt>* trace);
 2. 补齐 32/64 位 DLL 双架构与自动选择。
 3. 其余功能按 1.1–1.16 的层逐一接入。
 4. 最后做能力自检面板与一键脱控。
+
+---
+
+## 6. 落地进度（2026-11-27 更新）
+
+### 6.1 已接入降级链的功能
+
+| 功能 | 层级 | 状态 |
+|---|---|---|
+| 防截屏注入 | L0 注入并配置 → L1 仅注入 DLL | ✅ 已接入 |
+| 解除键鼠锁定 | L0 结束锁进程 → L1 低级钩子 → L2 解除鼠标裁剪 | ✅ 已接入 |
+| 隐藏焦点窗口 | L0 注入 DLL → L1 WDA → L2 移出屏幕 | ✅ 已接入 |
+| 强制卸载 Hook DLL | L0 通知 DLL 自卸载 → L1 远程 FreeLibrary → L2 结束保护进程 | ✅ 本次接入 |
+| 挂起极域进程 | L0 NtSuspendProcess → L1 逐线程挂起 → L2 驱动层 → L3 停 STUDSRV | ✅ 本次接入 |
+| 恢复极域进程 | L0 NtResumeProcess → L1 逐线程恢复 → L2 驱动层 → L3 启动 STUDSRV | ✅ 本次接入 |
+| 杀极域进程 | L0 逐线程终止 → L1 TerminateProcess → L2 ntsd → L3 驱动强杀 | ✅ 本次接入 |
+| ntsd 杀极域 | L0 ntsd → L1 逐线程终止 → L2 驱动强杀 | ✅ 本次接入 |
+| 杀焦点进程 | L0 TerminateProcess → L1 逐线程终止 → L2 ntsd | ✅ 本次接入 |
+| 脱离远程关机 | L0 替换 Shutdown.exe → L1 DLL 静默拦截 → L2 停 STUDSRV | ✅ 本次接入 |
+| 恢复远程关机 | L0 还原 Shutdown.exe → L1 取消拦截 → L2 恢复服务 | ✅ 本次接入 |
+
+### 6.2 框架增强
+
+- `OpResult` 新增 `trace` 字段，记录每层 `L0 xxx=OK / L1 xxx=FAIL`；`opchain::FormatTrace()` 拼成单行日志。
+- 所有降级链失败时输出完整层级轨迹，便于定位"哪一层失败"。
+- Hook DLL 新增 `hk:nosd:1/0` 消息，开启静默拦截关机（不弹确认框，直接返回 FALSE）。
+
+### 6.3 体积优化（2026-11-27）
+
+| 项目 | 优化前 | 优化后 | 说明 |
+|---|---|---|---|
+| JiYuTrainer.exe | 10.5 MB | 6.3 MB | `-Os` + `--gc-sections` + strip |
+| JiYuTrainerHooks.dll | 1.44 MB | 0.81 MB | 同上（保持静态链接运行时） |
+| Release 目录 | 43 MB | 12 MB | 移走 pdb/dmp/lib/exp/旧版 exe |
+| .git 仓库 | 52 MB | 29 MB | `git gc --prune=now` |
+
+- 编译开关：`ENABLE_SIZE_OPT=ON`（默认），可用 `-DENABLE_SIZE_OPT=OFF` 关闭。
+- 被移走的文件保存在 `_trash_backup/`（已加入 `.gitignore`），确认无问题后可手动删除。
+- **注意**：`Release/sciter.zip` 是资源编译依赖，**不可删除**。

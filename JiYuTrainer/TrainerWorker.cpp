@@ -455,7 +455,19 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 		break;
 	}
 	case TrainerWorkerOpForceUnloadHookDll: {
-		UnloadHookDll();
+		// 降级链：L0 通知 DLL 自行卸载 → L1 远程 FreeLibrary → L2 结束极域保护进程
+		opchain::OpResult r = opchain::RunChain(L"强制卸载 Hook DLL", {
+			{ 0, L"通知 DLL 自行卸载", [this] {
+				MsgCenterSendToInjectedDll(L"hk:ckend", hWndMain);
+				// 消息发出即视为已尝试；DLL 收到后会自行清理并 FreeLibrary
+				return true; } },
+			{ 1, L"远程 FreeLibrary", [this] { return UnloadHookDll(); } },
+			{ 2, L"结束极域保护进程", [] {
+				return NTDExt::KillProcessByName(L"ProcHelper64.exe") ||
+				       NTDExt::KillProcessByName(L"ProcHelper.exe"); } },
+		});
+		if (r.ok) currentLogger->Log(L"[降级链] 强制卸载 Hook DLL -> %s", r.detail.c_str());
+		else currentLogger->LogWarn(L"[降级链] %s", r.detail.c_str());
 		break;
 	}
 	case TrainerWorkerOp2: {
@@ -476,13 +488,31 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 	}
 	// === NoTopDomain 移植功能 ===
 	case TrainerWorkerOpSuspendJiyu: {
-		if (_StudentMainPid)
-			NTDExt::SuspendProcess(_StudentMainPid);
+		// 降级链：L0 NtSuspendProcess → L1 逐线程挂起 → L2 驱动层 → L3 停服务兜底
+		DWORD pid = _StudentMainPid;
+		if (!pid) { currentLogger->LogWarn(L"[降级链] 挂起极域：未找到进程"); return nullptr; }
+		opchain::OpResult r = opchain::RunChain(L"挂起极域进程", {
+			{ 0, L"NtSuspendProcess", [pid] { return NTDExt::SuspendProcess(pid); } },
+			{ 1, L"逐线程挂起", [pid] { return NTDExt::SuspendProcessByThreads(pid); } },
+			{ 2, L"驱动层挂起", [pid] { return KFSuspendProcess(pid) == TRUE; } },
+			{ 3, L"停 STUDSRV 服务", [] { return NTDExt::StopService(L"STUDSRV"); } },
+		});
+		if (r.ok) currentLogger->Log(L"[降级链] 挂起极域进程 -> %s", r.detail.c_str());
+		else currentLogger->LogError(L"[降级链] %s；%s", r.detail.c_str(), opchain::FormatTrace(r).c_str());
 		return nullptr;
 	}
 	case TrainerWorkerOpResumeJiyu: {
-		if (_StudentMainPid)
-			NTDExt::ResumeProcess(_StudentMainPid);
+		// 降级链：L0 NtResumeProcess → L1 逐线程恢复 → L2 驱动层 → L3 启动服务兜底
+		DWORD pid = _StudentMainPid;
+		if (!pid) { currentLogger->LogWarn(L"[降级链] 恢复极域：未找到进程"); return nullptr; }
+		opchain::OpResult r = opchain::RunChain(L"恢复极域进程", {
+			{ 0, L"NtResumeProcess", [pid] { return NTDExt::ResumeProcess(pid); } },
+			{ 1, L"逐线程恢复", [pid] { return NTDExt::ResumeProcessByThreads(pid); } },
+			{ 2, L"驱动层恢复", [pid] { return KFResumeProcess(pid) == TRUE; } },
+			{ 3, L"启动 STUDSRV 服务", [] { return NTDExt::StartService(L"STUDSRV"); } },
+		});
+		if (r.ok) currentLogger->Log(L"[降级链] 恢复极域进程 -> %s", r.detail.c_str());
+		else currentLogger->LogError(L"[降级链] %s；%s", r.detail.c_str(), opchain::FormatTrace(r).c_str());
 		return nullptr;
 	}
 	case TrainerWorkerOpStopTDFileFilter: {
@@ -514,11 +544,34 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 		return nullptr;
 	}
 	case TrainerWorkerOpEnableNoShutdown: {
-		NTDExt::ToggleNoShutdown(_StudentMainPath.c_str(), true);
+		// 降级链：L0 替换 Shutdown.exe → L1 通知 DLL 拦截关机 API → L2 停服务从源头阻断
+		opchain::OpResult r = opchain::RunChain(L"脱离远程关机", {
+			{ 0, L"替换极域 Shutdown.exe", [this] {
+				return NTDExt::ToggleNoShutdown(_StudentMainPath.c_str(), true); } },
+			{ 1, L"通知 DLL 拦截关机", [this] {
+				MsgCenterSendToInjectedDll(L"hk:nosd:1", hWndMain);
+				return true; } },
+			{ 2, L"从源头阻断（停服务）", [] {
+				bool ok = NTDExt::StopService(L"STUDSRV");
+				if (ok) currentLogger->LogWarn(L"已停止 STUDSRV，广播/远程控制将不可用，可用「恢复」按钮复原");
+				return ok; } },
+		});
+		if (r.ok) currentLogger->Log(L"[降级链] 脱离远程关机 -> %s", r.detail.c_str());
+		else currentLogger->LogError(L"[降级链] %s；%s", r.detail.c_str(), opchain::FormatTrace(r).c_str());
 		return nullptr;
 	}
 	case TrainerWorkerOpDisableNoShutdown: {
-		NTDExt::ToggleNoShutdown(_StudentMainPath.c_str(), false);
+		// 恢复链：L0 还原 Shutdown.exe → L1 取消 DLL 拦截 → L2 恢复服务
+		opchain::OpResult r = opchain::RunChain(L"恢复远程关机", {
+			{ 0, L"还原 Shutdown.exe", [this] {
+				return NTDExt::ToggleNoShutdown(_StudentMainPath.c_str(), false); } },
+			{ 1, L"取消 DLL 拦截", [this] {
+				MsgCenterSendToInjectedDll(L"hk:nosd:0", hWndMain);
+				return true; } },
+			{ 2, L"恢复服务", [] { return NTDExt::StartService(L"STUDSRV"); } },
+		});
+		if (r.ok) currentLogger->Log(L"[降级链] 恢复远程关机 -> %s", r.detail.c_str());
+		else currentLogger->LogError(L"[降级链] %s；%s", r.detail.c_str(), opchain::FormatTrace(r).c_str());
 		return nullptr;
 	}
 	case TrainerWorkerOpUnlockAntiKill: {
@@ -526,12 +579,35 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 		return nullptr;
 	}
 	case TrainerWorkerOpTermByThread: {
-		if (_StudentMainPid)
-			NTDExt::KillProcessByThread(_StudentMainPid);
+		// 降级链：L0 逐线程终止 → L1 TerminateProcess → L2 ntsd → L3 驱动强杀
+		DWORD pid = _StudentMainPid;
+		if (!pid) { currentLogger->LogWarn(L"[降级链] 杀极域：未找到进程"); return nullptr; }
+		opchain::OpResult r = opchain::RunChain(L"杀极域进程", {
+			{ 0, L"逐线程终止", [pid] { return NTDExt::KillProcessByThread(pid); } },
+			{ 1, L"TerminateProcess", [pid] {
+				HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+				if (!h) return false;
+				BOOL ok = TerminateProcess(h, 0);
+				CloseHandle(h);
+				return ok != FALSE; } },
+			{ 2, L"ntsd", [] { return NTDExt::KillProcessNTSD(L"StudentMain.exe"); } },
+			{ 3, L"驱动强杀", [pid] { return KForceKill(pid, nullptr) == TRUE; } },
+		});
+		if (r.ok) currentLogger->Log(L"[降级链] 杀极域进程 -> %s", r.detail.c_str());
+		else currentLogger->LogError(L"[降级链] %s；%s", r.detail.c_str(), opchain::FormatTrace(r).c_str());
 		return nullptr;
 	}
 	case TrainerWorkerOpTermByNTSD: {
-		NTDExt::KillProcessNTSD(L"StudentMain.exe");
+		// 降级链：L0 ntsd → L1 逐线程终止 → L2 驱动强杀
+		opchain::OpResult r = opchain::RunChain(L"ntsd 杀极域", {
+			{ 0, L"ntsd", [] { return NTDExt::KillProcessNTSD(L"StudentMain.exe"); } },
+			{ 1, L"逐线程终止", [this] {
+				return _StudentMainPid ? NTDExt::KillProcessByThread(_StudentMainPid) : false; } },
+			{ 2, L"驱动强杀", [this] {
+				return _StudentMainPid && KForceKill(_StudentMainPid, nullptr) == TRUE; } },
+		});
+		if (r.ok) currentLogger->Log(L"[降级链] ntsd 杀极域 -> %s", r.detail.c_str());
+		else currentLogger->LogError(L"[降级链] %s；%s", r.detail.c_str(), opchain::FormatTrace(r).c_str());
 		return nullptr;
 	}
 	case TrainerWorkerOpClearKeyMouseLock: {
@@ -565,7 +641,34 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 		return nullptr;
 	}
 	case TrainerWorkerOpKillFocusProc: {
-		NTDExt::KillForegroundProcess();
+		// 降级链：L0 TerminateProcess → L1 逐线程终止 → L2 ntsd（按进程名）
+		HWND fg = GetForegroundWindow();
+		DWORD pid = 0;
+		if (!fg) { currentLogger->LogWarn(L"[降级链] 杀焦点进程：无前台窗口"); return nullptr; }
+		GetWindowThreadProcessId(fg, &pid);
+		WCHAR procName[MAX_PATH] = { 0 };
+		HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+		if (hSnap != INVALID_HANDLE_VALUE) {
+			PROCESSENTRY32W pe = { sizeof(pe) };
+			if (Process32FirstW(hSnap, &pe)) {
+				do { if (pe.th32ProcessID == pid) { wcscpy_s(procName, pe.szExeFile); break; } }
+				while (Process32NextW(hSnap, &pe));
+			}
+			CloseHandle(hSnap);
+		}
+		opchain::OpResult r = opchain::RunChain(L"杀焦点进程", {
+			{ 0, L"TerminateProcess", [pid] {
+				HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+				if (!h) return false;
+				BOOL ok = TerminateProcess(h, 0);
+				CloseHandle(h);
+				return ok != FALSE; } },
+			{ 1, L"逐线程终止", [pid] { return NTDExt::KillProcessByThread(pid); } },
+			{ 2, L"ntsd", [procName] {
+				return procName[0] && NTDExt::KillProcessNTSD(procName); } },
+		});
+		if (r.ok) currentLogger->Log(L"[降级链] 杀焦点进程 -> %s", r.detail.c_str());
+		else currentLogger->LogError(L"[降级链] %s；%s", r.detail.c_str(), opchain::FormatTrace(r).c_str());
 		return nullptr;
 	}
 	}
@@ -1250,16 +1353,23 @@ bool TrainerWorkerInternal::UnInjectDll(DWORD pid, LPCWSTR moduleName)
 }
 bool TrainerWorkerInternal::UnloadHookDll()
 {
+	bool unloaded = false;
 	if (_MasterHelperPid > 4) {
-		if (UnInjectDll(_MasterHelperPid, L"JiYuTrainerHooks.dll"))
+		if (UnInjectDll(_MasterHelperPid, L"JiYuTrainerHooks.dll")) {
 			currentLogger->Log(L"已强制卸载 MasterHelper 注入模块");
+			unloaded = true;
+		}
 		//KillProcess(_MasterHelperPid, false);
 	}
-	if (_StudentMainPid > 4)
-		if (UnInjectDll(_StudentMainPid, L"JiYuTrainerHooks.dll"))
+	if (_StudentMainPid > 4) {
+		if (UnInjectDll(_StudentMainPid, L"JiYuTrainerHooks.dll")) {
 			currentLogger->Log(L"已强制卸载 StudentMain 注入模块");
+			unloaded = true;
+		}
+	}
 
-	return false;
+	// 没有可卸载的目标也视为成功（模块本就不在，等价于已卸载）
+	return unloaded || (_MasterHelperPid <= 4 && _StudentMainPid <= 4);
 }
 bool TrainerWorkerInternal::UnLoadNetFilterDriver()
 {

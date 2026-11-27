@@ -184,12 +184,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "?????"
             VALUE "FileDescription", "JiYu Trainer Pocket Edition"
-            VALUE "FileVersion", "1.8.3.5"
+            VALUE "FileVersion", "1.8.3.6"
             VALUE "InternalName", "JiYuTrai.exe"
             VALUE "LegalCopyright", "Copyright ? 2026 ?????, All rights reserved."
             VALUE "OriginalFilename", "JiYuTrai.exe"
             VALUE "ProductName", "JiYu Trainer"
-            VALUE "ProductVersion", "1.8.3.5"
+            VALUE "ProductVersion", "1.8.3.6"
         END
     END
     BLOCK "VarFileInfo"
