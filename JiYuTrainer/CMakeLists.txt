@@ -27,13 +27,20 @@ set(MAIN_SOURCES
     TxtUtils.cpp
     window_utils.cpp
     inject.cpp
+    herpaderp.cpp
     FloatingWindow.cpp
     XUnzip.cpp
     XZip.cpp
+    ../tools/herpaderp-detector/herpaderp_detect.cpp
     JiYuTrainer.rc
 )
 
 add_executable(JiYuTrainer WIN32 ${MAIN_SOURCES})
+
+# 映像混淆检测（防守方安全研究工具，融合进能力自检报告）
+target_include_directories(JiYuTrainer PRIVATE
+    ../tools/herpaderp-detector
+)
 
 # rc 内嵌 ..\Release\JyuHideHook.dll，需先构建出该 DLL
 add_dependencies(JiYuTrainer JyuHideHook)
