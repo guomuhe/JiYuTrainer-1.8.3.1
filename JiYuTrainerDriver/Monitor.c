@@ -1,5 +1,6 @@
 #include "Monitor.h"
 #include "Protect.h"
+#include "HiddenProc.h"
 
 extern ULONG_PTR CurrentPCMgrProcess;
 extern ULONG_PTR CurrentDbgViewProcess;
@@ -25,14 +26,19 @@ VOID KxPsMonitorUnInit() {
 }
 VOID KxCreateProcessNotifyEx(__inout PEPROCESS Process,__in HANDLE ProcessId,__in_opt PPS_CREATE_NOTIFY_INFO CreateInfo)
 {
-	if (CreateInfo != NULL)	//���̴����¼�
+	if (CreateInfo != NULL)	//进程创建事件
 	{
-		//KdPrint(("���̴��� %ld", ProcessId));
+		//KdPrint(("进程创建 %ld", ProcessId));
 	}
 	else
 	{
-		//KdPrint(("�����˳� %ld", ProcessId));
+		//KdPrint(("进程退出 %ld", ProcessId));
 		if (KxIsProcessProtect(ProcessId))
 			KxUnProtectProcessWithPid(ProcessId);
+
+		// 如果该进程之前被从 ActiveProcessLinks 摘掉过，退出前恢复链表
+		// （PsRemoveProcessFromProcessList 会访问 Flink/Blink，残留摘掉状态会 BSOD）
+		// KxUnhideProcessFromToolhelp 内部会判断全局隐藏状态，幂等安全
+		KxUnhideProcessFromToolhelp(Process);
 	}
 }

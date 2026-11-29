@@ -4,6 +4,7 @@
 #include "UnExp.h"
 #include "Protect.h"
 #include "Monitor.h"
+#include "HiddenProc.h"
 
 #define DEVICE_LINK_NAME L"\\??\\JKRK"
 #define DEVICE_OBJECT_NAME  L"\\Device\\JKRK"
@@ -98,6 +99,10 @@ NTSTATUS DriverEntry(IN PDRIVER_OBJECT pDriverObject, IN PUNICODE_STRING pRegPat
 		ntStatus = STATUS_SUCCESS;
 	}
 
+	// 预探测 ActiveProcessLinks 偏移（后台，失败不影响主流程）
+	ULONG off = KxFindActiveProcessLinksOffset();
+	KdPrint(("[HiddenProc] pre-detect ActiveProcessLinks offset = 0x%X\n", off));
+
 	KdPrint(("DriverEntry OK!\n"));
 	return ntStatus;
 }
@@ -106,6 +111,9 @@ VOID DriverUnload(_In_ struct _DRIVER_OBJECT *pDriverObject)
 	UNICODE_STRING  DeviceLinkName;
 	PDEVICE_OBJECT  v1 = NULL;
 	PDEVICE_OBJECT  DeleteDeviceObject = NULL;
+
+	// 如果有进程处于隐藏状态，先恢复链表再卸载（避免残留指针导致内核崩溃）
+	KxHiddenProcDriverUnloadCleanup();
 
 	RtlInitUnicodeString(&DeviceLinkName, DEVICE_LINK_NAME);
 	IoDeleteSymbolicLink(&DeviceLinkName);
@@ -293,6 +301,35 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 		KdPrint(("CompuleReBoot\n"));
 		CompuleReBoot();
 		//
+		break;
+	}
+	case CTL_HIDE_FROM_TOOLHELP: {
+		// Input: HANDLE pid
+		ULONG_PTR pid = *(ULONG_PTR*)InputData;
+		PEPROCESS pEproc = NULL;
+		status = PsLookupProcessByProcessId((HANDLE)pid, &pEproc);
+		if (!NT_SUCCESS(status)) {
+			status = STATUS_INVALID_PARAMETER;
+			break;
+		}
+		// 顺便尝试偏移探测
+		if (!gActiveProcessLinksOffsetKnown) {
+			KxFindActiveProcessLinksOffset();
+		}
+		status = KxHideProcessFromToolhelp(pEproc);
+		ObDereferenceObject(pEproc);
+		break;
+	}
+	case CTL_UNHIDE_FROM_TOOLHELP: {
+		ULONG_PTR pid = *(ULONG_PTR*)InputData;
+		PEPROCESS pEproc = NULL;
+		status = PsLookupProcessByProcessId((HANDLE)pid, &pEproc);
+		if (!NT_SUCCESS(status)) {
+			status = STATUS_INVALID_PARAMETER;
+			break;
+		}
+		status = KxUnhideProcessFromToolhelp(pEproc);
+		ObDereferenceObject(pEproc);
 		break;
 	}
 	default: break;

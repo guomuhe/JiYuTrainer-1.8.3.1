@@ -15,4 +15,10 @@ BOOL KFBeforeUnInitDriver();
 BOOL KFInstallSelfProtect();
 BOOL KFUnInstallSelfProtect();
 
+// 驱动层：从 ActiveProcessLinks 链表隐藏 / 恢复自身进程
+// 隐藏后 CreateToolhelp32Snapshot / NtQuerySystemInformation 枚举不到
+// 驱动必须已加载；失败时不影响主流程（返回 FALSE 让调用方静默降级）
+BOOL KFHideFromToolhelp(DWORD pid);
+BOOL KFUnhideFromToolhelp(DWORD pid);
+
 BOOL KFInjectDll(DWORD pid, LPWSTR dllPath);

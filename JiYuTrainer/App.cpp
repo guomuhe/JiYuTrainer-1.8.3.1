@@ -607,6 +607,8 @@ void JTAppInternal::ExitClear()
 		pMemSciterdll = NULL;
 	}
 	if (XDriverLoaded()) {
+		// 关闭驱动句柄前恢复 ActiveProcessLinks 链表（进程还活着时恢复）
+		KFUnhideFromToolhelp(GetCurrentProcessId());
 		XCloseDriverHandle();
 		//XUnLoadDriver();
 	}
@@ -683,9 +685,13 @@ void JTAppInternal::LoadDriver()
 		return;
 	}
 
-	if (!appForceNoDriver && XLoadDriver())
+	if (!appForceNoDriver && XLoadDriver()) {
 		if (!appForceNoSelfProtect && !XInitSelfProtect())
 			currentLogger->LogWarn(L"驱动自我保护失败！");
+		// 驱动已加载：尝试从 ActiveProcessLinks 链表隐藏自己
+		// 失败不影响主流程（静默降级，极域可能看不到我们但也不会因此崩溃）
+		KFHideFromToolhelp(GetCurrentProcessId());
+	}
 }
 bool JTAppInternal::CheckAppCorrectness() 
 {

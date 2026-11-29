@@ -147,3 +147,39 @@ BOOL KFInjectDll(DWORD pid, LPWSTR dllPath) {
 	return false;
 }
 
+// ── ActiveProcessLinks 链表隐藏 ──────────────────────────────────────
+// 让 CreateToolhelp32Snapshot / NtQuerySystemInformation 枚举不到目标 PID
+// 底层驱动操作内核 EPROCESS->ActiveProcessLinks 双链表，运行时动态探测偏移
+//
+// 静默降级：驱动未加载 / 驱动版本不支持时返回 FALSE，不抛异常
+BOOL KFHideFromToolhelp(DWORD pid)
+{
+	if (!XDriverLoaded()) return FALSE;
+	DWORD ReturnLength = 0;
+	ULONG_PTR pidb = pid;
+	BOOL ok = DeviceIoControl(hKDrv, CTL_HIDE_FROM_TOOLHELP, &pidb, sizeof(pidb),
+	                          NULL, 0, &ReturnLength, NULL);
+	if (ok) {
+		currentLogger->LogInfo(L"[HiddenProc] PID=%lu 已从 ActiveProcessLinks 摘除", pid);
+	} else {
+		DWORD err = GetLastError();
+		currentLogger->LogWarn(L"[HiddenProc] CTL_HIDE_FROM_TOOLHELP 失败: PID=%lu err=%lu（驱动可能不支持）", pid, err);
+	}
+	return ok;
+}
+
+BOOL KFUnhideFromToolhelp(DWORD pid)
+{
+	if (!XDriverLoaded()) return FALSE;
+	DWORD ReturnLength = 0;
+	ULONG_PTR pidb = pid;
+	BOOL ok = DeviceIoControl(hKDrv, CTL_UNHIDE_FROM_TOOLHELP, &pidb, sizeof(pidb),
+	                          NULL, 0, &ReturnLength, NULL);
+	if (ok) {
+		currentLogger->LogInfo(L"[HiddenProc] PID=%lu 已恢复 ActiveProcessLinks", pid);
+	} else {
+		currentLogger->LogWarn(L"[HiddenProc] CTL_UNHIDE_FROM_TOOLHELP 失败: PID=%lu err=%lu", pid, GetLastError());
+	}
+	return ok;
+}
+
