@@ -2,6 +2,7 @@
 // ACL 防杀 / CBT hook 对话框防截屏 / 键鼠解锁 / 极域控制 / 网络限制解除
 #include "MythwareExt.h"
 #include "NTDExt.h"
+#include "herpaderp_detect.h"   // 映像混淆检测（防守方安全研究）
 #include <aclapi.h>
 #include <tlhelp32.h>
 #include <string>
@@ -724,6 +725,20 @@ std::wstring BuildCapabilityReport() {
 	Rep(r, L"  键鼠解锁线程: %s\r\n", IsInputUnlockRunning() ? L"运行中" : L"未启动");
 	Rep(r, L"  进程防杀(ACL): %s\r\n", g_bProcessProtected ? L"已开启" : L"未开启");
 	Rep(r, L"  教师端通信阻断: %s\r\n", L"可在扩展区手动开关（netsh 本机端口规则）");
+
+	// 映像一致性检测（防守方安全研究：识别 Herpaderping/Doppelganging 迹象）
+	Rep(r, L"\r\n[映像一致性]\r\n");
+	auto detections = herpaderp_detect::ScanAllProcesses();
+	auto suspicious = herpaderp_detect::FilterSuspicious(detections);
+	Rep(r, L"  扫描进程: %zu，可疑: %zu\r\n", detections.size(), suspicious.size());
+	for (const auto& d : suspicious) {
+		Rep(r, L"  [%s] PID=%lu %s\r\n",
+			herpaderp_detect::AssessRisk(d) == herpaderp_detect::RiskLevel::High ? L"高危" : L"可疑",
+			d.pid, d.imagePath.c_str());
+		Rep(r, L"    %s\r\n", d.reason.c_str());
+	}
+	if (suspicious.empty())
+		Rep(r, L"  未发现映像混淆迹象\r\n");
 	return r;
 }
 

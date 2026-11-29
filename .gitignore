@@ -23,4 +23,10 @@
 *.enc
 *.recipe
 /_trash_backup/
+# 代码签名私钥：禁止提交
+*.pfx
+*.p12
+*.key
+*.cer
+*.crt
 
