@@ -1,0 +1,35 @@
+;
+; JiYuTrainerDriver.inf — Minimal INF for root-install (test-sign)
+; 此 INF 仅用于驱动装载测试，实际生产部署需要正确的 WHQL 签名
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = "JiYuTrainer"
+DriverVer   = 11/29/2026,1.8.3.6
+
+[SourceDisksNames]
+1 = %DiskDesc%,,,
+
+[SourceDisksFiles]
+JiYuTrainerDriver.sys = 1,,
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[JiYuTrainerDriver]
+AddReg = JiYuTrainerDriver.AddReg
+CopyFiles = JiYuTrainerDriver.CopyFiles
+
+[JiYuTrainerDriver.AddReg]
+HKR,,ImagePath,0x00000000,"\SystemRoot\System32\drivers\JiYuTrainerDriver.sys"
+HKR,,Type,0x00010001,1
+HKR,,Start,0x00010001,3
+HKR,,ErrorControl,0x00010001,1
+
+[JiYuTrainerDriver.CopyFiles]
+JiYuTrainerDriver.sys,,,
+
+[Strings]
+DiskDesc = "JiYuTrainer Driver Disk"
