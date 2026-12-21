@@ -9,6 +9,14 @@
       <Configuration>Release</Configuration>
       <Platform>Win32</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectGuid>{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}</ProjectGuid>
@@ -17,31 +25,54 @@
     <MinimumVisualStudioVersion>12.0</MinimumVisualStudioVersion>
     <ConfigurationType>Driver</ConfigurationType>
     <DriverType>WDM</DriverType>
-    <PlatformToolset>WindowsKernelModeDriver8.0</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <RootNamespace>JiYuTrainerDriver</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
-    <TargetName>JiYuTrainerDriver</TargetName>
+    <TargetName Condition="'$(Platform)'=='Win32'">JiYuTrainerDriver_x86</TargetName>
+    <TargetName Condition="'$(Platform)'=='x64'">JiYuTrainerDriver_x64</TargetName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <!-- ─── Debug|Win32 ─────────────────────────────────────────────────── -->
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
     <TargetVersion>Windows7</TargetVersion>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>WindowsKernelModeDriver8.0</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <ConfigurationType>Driver</ConfigurationType>
     <DriverType>WDM</DriverType>
   </PropertyGroup>
+  <!-- ─── Release|Win32 ───────────────────────────────────────────────── -->
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
     <TargetVersion>Windows7</TargetVersion>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>WindowsKernelModeDriver8.0</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <ConfigurationType>Driver</ConfigurationType>
     <DriverType>WDM</DriverType>
   </PropertyGroup>
+  <!-- ─── Debug|x64 ───────────────────────────────────────────────────── -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <TargetVersion>Windows7</TargetVersion>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>WDM</DriverType>
+  </PropertyGroup>
+  <!-- ─── Release|x64 ─────────────────────────────────────────────────── -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <TargetVersion>Windows7</TargetVersion>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>WDM</DriverType>
+  </PropertyGroup>
+
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+
+  <!-- ─── Win32 输出路径 ──────────────────────────────────────────────── -->
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <OutDir>..\..\Release\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
@@ -54,19 +85,37 @@
     <TargetExt>.sys</TargetExt>
     <GenerateDriverMetadata>false</GenerateDriverMetadata>
   </PropertyGroup>
+  <!-- ─── x64 输出路径（和 x86 同目录但文件名含架构后缀）─────────────── -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutDir>..\..\Release\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)\</IntDir>
+    <TargetExt>.sys</TargetExt>
+    <GenerateDriverMetadata>false</GenerateDriverMetadata>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>..\..\Release\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)\</IntDir>
+    <TargetExt>.sys</TargetExt>
+    <GenerateDriverMetadata>false</GenerateDriverMetadata>
+  </PropertyGroup>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!--                      Win32 编译/链接配置                             -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <TreatWarningAsError>false</TreatWarningAsError>
       <ExceptionHandling>false</ExceptionHandling>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-      <PreprocessorDefinitions>_DEBUG;_X86_;_NTKERNEL;_WDM_=0x601;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>.;$(DDK_INC_PATH);$(DDK_INC_PATH)\km;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_DEBUG;_X86_;_NTKERNEL;_WDM_=0x601;JIYUDRIVER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>.;$(DDK_INC_PATH);$(DDK_INC_PATH)\km;$(DDK_INC_PATH)\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <DebugInformationFormat>Full</DebugInformationFormat>
       <CallingConvention>StdCall</CallingConvention>
       <WppEnabled>false</WppEnabled>
-      <AdditionalOptions>/kernel %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/kernel /utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <AdditionalDependencies>ntoskrnl.lib;hal.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -81,21 +130,22 @@
       <SourcePath>JiYuTrainerDriver.inf</SourcePath>
     </Inf>
   </ItemDefinitionGroup>
+
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <TreatWarningAsError>false</TreatWarningAsError>
       <ExceptionHandling>false</ExceptionHandling>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-      <PreprocessorDefinitions>NDEBUG;_X86_;_NTKERNEL;_WDM_=0x601;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>.;$(DDK_INC_PATH);$(DDK_INC_PATH)\km;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NDEBUG;_X86_;_NTKERNEL;_WDM_=0x601;JIYUDRIVER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>.;$(DDK_INC_PATH);$(DDK_INC_PATH)\km;$(DDK_INC_PATH)\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <DebugInformationFormat>None</DebugInformationFormat>
       <CallingConvention>StdCall</CallingConvention>
       <WppEnabled>false</WppEnabled>
-      <AdditionalOptions>/kernel %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/kernel /utf-8 %(AdditionalOptions)</AdditionalOptions>
       <Optimization>MaxSpeed</Optimization>
-      <FavorSizeOrSpeed>FavorSpeed</FavorSizeOrSpeed>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
     </ClCompile>
     <Link>
       <AdditionalDependencies>ntoskrnl.lib;hal.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -110,6 +160,74 @@
       <SourcePath>JiYuTrainerDriver.inf</SourcePath>
     </Inf>
   </ItemDefinitionGroup>
+
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!--                      x64 编译/链接配置                               -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+      <ExceptionHandling>false</ExceptionHandling>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <!-- _AMD64_ 由编译器自动定义，这里不重复加；_WDM_ 目标 Win7 -->
+      <PreprocessorDefinitions>_DEBUG;_AMD64_;_NTKERNEL;_WDM_=0x601;JIYUDRIVER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>.;$(DDK_INC_PATH);$(DDK_INC_PATH)\km;$(DDK_INC_PATH)\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <DebugInformationFormat>Full</DebugInformationFormat>
+      <CallingConvention>StdCall</CallingConvention>
+      <WppEnabled>false</WppEnabled>
+      <!-- x64 驱动用 /kernel 但不加 /DYNAMICBASE /NXCOMPAT 的显式参数，让 WDK 默认启用 -->
+      <AdditionalOptions>/kernel /utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>ntoskrnl.lib;hal.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- x64 的内核 lib 路径 -->
+      <AdditionalLibraryDirectories>$(DDK_LIB_PATH)\km\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <DriverType>WDM</DriverType>
+      <TargetMachine>MachineX64</TargetMachine>
+      <EntryPointSymbol>DriverEntry</EntryPointSymbol>
+      <!-- x64 去掉硬编码基地址（默认 ASLR + DYNAMICBASE 更安全） -->
+      <AdditionalOptions>/Driver %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+    <Inf>
+      <SpecifyDriverFiles>true</SpecifyDriverFiles>
+      <SourcePath>JiYuTrainerDriver.inf</SourcePath>
+    </Inf>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+      <ExceptionHandling>false</ExceptionHandling>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <PreprocessorDefinitions>NDEBUG;_AMD64_;_NTKERNEL;_WDM_=0x601;JIYUDRIVER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>.;$(DDK_INC_PATH);$(DDK_INC_PATH)\km;$(DDK_INC_PATH)\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <DebugInformationFormat>None</DebugInformationFormat>
+      <CallingConvention>StdCall</CallingConvention>
+      <WppEnabled>false</WppEnabled>
+      <AdditionalOptions>/kernel /utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <Optimization>MaxSpeed</Optimization>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>ntoskrnl.lib;hal.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(DDK_LIB_PATH)\km\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <DriverType>WDM</DriverType>
+      <TargetMachine>MachineX64</TargetMachine>
+      <EntryPointSymbol>DriverEntry</EntryPointSymbol>
+      <AdditionalOptions>/Driver %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+    <Inf>
+      <SpecifyDriverFiles>true</SpecifyDriverFiles>
+      <SourcePath>JiYuTrainerDriver.inf</SourcePath>
+    </Inf>
+  </ItemDefinitionGroup>
+
+  <!-- ─── 源文件组（Win32 和 x64 共用同一套源码）──────────────────────── -->
   <ItemGroup>
     <ClCompile Include="Driver.c" />
     <ClCompile Include="HiddenProc.c" />
@@ -133,7 +251,7 @@
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="JiYuTrainerDriver.rc">
-      <PreprocessorDefinitions>_X86_;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>$(Platform.Equals('x64') ? '_AMD64_' : '_X86_');%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>.;$(DDK_INC_PATH);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
   </ItemGroup>

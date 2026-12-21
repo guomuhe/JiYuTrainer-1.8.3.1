@@ -13,6 +13,7 @@
 #include "TxtUtils.h"
 #include "XUnzip.h"
 #include "MythwareExt.h"
+#include "UdpSniffer.h"
 #include <VersionHelpers.h>
 #include <Shlwapi.h>
 #include <winioctl.h>
@@ -46,6 +47,7 @@ static void DebugLog(const wchar_t* msg) {
 \n\
 调试命令：\n\
 -bugreport -bugfile [bugFilePath]\n\
+-selfcheck    运行能力与功能自检，报告写入 %%TEMP%%\n\
 -break\n\
 -crash-test\n\
 -force-md5-check\n\
@@ -495,7 +497,7 @@ int JTAppInternal::RunInternal()
 	if (!CheckAppCorrectness())
 		return APP_FAIL_PIRACY_VERSION;
 
-	if (GetAsyncKeyState(VK_LMENU) && 0x8000 || GetAsyncKeyState(VK_RMENU) && 0x8000)
+	if ((GetAsyncKeyState(VK_LMENU) & 0x8000) || (GetAsyncKeyState(VK_RMENU) & 0x8000))
 		appIsConfigMode = true;
 	if (appArgBreak) {
 #ifdef _DEBUG
@@ -520,13 +522,132 @@ int JTAppInternal::RunInternal()
 	}
 	if (appSelfCheckMode) {
 		std::wstring path;
-		std::wstring rep = mythware_ext::BuildCapabilityReport();
+		std::wstring func = mythware_ext::BuildFunctionCheckReport();
+		std::wstring rep = mythware_ext::BuildCapabilityReport() + func;
 		wprintf_s(L"%ls\n", rep.c_str());
-		if (mythware_ext::WriteSelfCheckReport(&path))
+		if (mythware_ext::WriteSelfCheckReport(&path, func))
 			wprintf_s(L"报告已写入：%ls\n", path.c_str());
 		else
 			wprintf_s(L"报告写入失败\n");
 		return 0;
+	}
+	// ===== 极域指令口嗅探 / 重放（命令行模式） =====
+	// sniff [秒]     ：旁路嗅探 UDP 4704/4705，落盘 %TEMP%\JiYuTrainer-sniff.log/.bin
+	// replay <IP[:端口]> [n]：把第 n 包（默认最近一包）原样复制到目标 UDP
+	// flood [包序号] [前缀长度]：向本机网段广播 + 逐 IP 群发捕获包
+	if (appSniffMode || appReplayMode || appFloodMode) {
+		// WIN32 子系统：挂接父控制台以输出结果
+		if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+			freopen("CONOUT$", "w", stdout);
+			freopen("CONOUT$", "w", stderr);
+			freopen("CONIN$", "r", stdin);
+		}
+		// 参数定位：取命令词（sniff/replay/flood）的索引
+		int keyIdx = -1;
+		for (int i = 1; i < appArgCount; i++) {
+			if (wcscmp(appArgList[i], L"sniff") == 0 || wcscmp(appArgList[i], L"-sniff") == 0) { keyIdx = i; break; }
+			if (wcscmp(appArgList[i], L"replay") == 0 || wcscmp(appArgList[i], L"-replay") == 0) { keyIdx = i; break; }
+			if (wcscmp(appArgList[i], L"flood") == 0 || wcscmp(appArgList[i], L"-flood") == 0) { keyIdx = i; break; }
+		}
+		if (appSniffMode) {
+			int seconds = 60;
+			if (keyIdx >= 0 && keyIdx + 1 < appArgCount) {
+				int v = _wtoi(appArgList[keyIdx + 1]);
+				if (v > 0) seconds = (v > 3600) ? 3600 : v;
+			}
+			wprintf_s(L"[嗅探] 旁路监听极域指令口 UDP 4704/4705，时长 %d 秒（不影响学生端）…\n", seconds);
+			udp_sniffer::Sniffer sn;
+			std::wstring err;
+			if (!sn.Start(&err)) {
+				wprintf_s(L"[嗅探] 启动失败：%ls\n", err.c_str());
+				wprintf_s(L"提示：SIO_RCVALL 需要管理员权限，请右键“以管理员身份运行”。\n");
+				return 1;
+			}
+			size_t printed = 0;
+			DWORD start = GetTickCount();
+			while ((GetTickCount() - start) < (DWORD)seconds * 1000) {
+				Sleep(300);
+				auto packs = sn.Snapshot();
+				for (; printed < packs.size(); printed++) {
+					auto& p = packs[printed];
+					wprintf_s(L"  捕获 #%zu [%ls]  %02u:%02u:%02u  %ls:%u -> :%u  len=%zu\n",
+						printed + 1, p.type.c_str(), p.time.wHour, p.time.wMinute, p.time.wSecond,
+						p.srcIp.c_str(), p.srcPort, p.dstPort, p.payload.size());
+				}
+			}
+			sn.Stop();
+			auto packs = sn.Snapshot();
+			std::wstring logPath = udp_sniffer::Sniffer::DumpFiles(packs);
+			wprintf_s(L"[嗅探] 完成，共 %zu 包\n", packs.size());
+			wprintf_s(L"[嗅探] 日志: %ls\n", logPath.c_str());
+			wprintf_s(L"[嗅探] 定点重放: JiYuTrainer.exe replay <目标IP[:端口]> [包序号]\n");
+			wprintf_s(L"[嗅探] 网段群发: JiYuTrainer.exe flood [包序号] [前缀长度]\n");
+			return 0;
+		}
+		if (appFloodMode) {
+			int packIdx = -1;	// -1 = 最近一包
+			int prefixLen = 24;
+			if (keyIdx >= 0 && keyIdx + 1 < appArgCount) {
+				int v = _wtoi(appArgList[keyIdx + 1]);
+				if (v > 0) packIdx = v - 1;		// 第一个参数 = 包序号
+			}
+			if (keyIdx >= 0 && keyIdx + 2 < appArgCount) {
+				int v = _wtoi(appArgList[keyIdx + 2]);
+				if (v > 0 && v <= 32) prefixLen = v;	// 第二个参数 = 网段前缀长度
+			}
+			auto packs = udp_sniffer::Sniffer::LoadBin();
+			if (packs.empty()) {
+				wprintf_s(L"[群发] 没有可用的捕获包。请先运行: JiYuTrainer.exe sniff 60\n");
+				return 1;
+			}
+			if (packIdx < 0 || packIdx >= (int)packs.size()) packIdx = (int)packs.size() - 1;
+			auto& p = packs[packIdx];
+			wprintf_s(L"[群发] 将第 %d 包 [%ls]（len=%zu）发往本机 /%d 网段（广播+逐IP）…\n",
+				packIdx + 1, p.type.c_str(), p.payload.size(), prefixLen);
+			wprintf_s(L"[群发] ⚠ 该操作将对网段内所有机器的极域指令口复制教师指令。\n");
+			std::wstring report;
+			int sent = udp_sniffer::Sniffer::FloodSubnet(p.payload, 4705, prefixLen, &report);
+			wprintf_s(L"[群发] %ls\n", report.c_str());
+			return sent > 0 ? 0 : 1;
+		}
+		// replay
+		std::wstring dstIp;
+		WORD dstPort = 4705;
+		int packIdx = -1;	// -1 = 最近一包
+		if (keyIdx >= 0 && keyIdx + 1 < appArgCount) {
+			// 目标支持 IP 或 IP:端口（IP:端口 可把包回敬给教师端监听口）
+			std::wstring dst = appArgList[keyIdx + 1];
+			size_t colon = dst.find(L':');
+			if (colon != std::wstring::npos) {
+				dstIp = dst.substr(0, colon);
+				int pv = _wtoi(dst.substr(colon + 1).c_str());
+				if (pv > 0 && pv <= 65535) dstPort = (WORD)pv;
+			} else {
+				dstIp = dst;
+			}
+		}
+		if (keyIdx >= 0 && keyIdx + 2 < appArgCount) packIdx = _wtoi(appArgList[keyIdx + 2]) - 1;
+		auto packs = udp_sniffer::Sniffer::LoadBin();
+		if (packs.empty()) {
+			wprintf_s(L"[重放] 没有可用的捕获包。请先运行: JiYuTrainer.exe sniff 60\n");
+			return 1;
+		}
+		if (dstIp.empty()) {
+			wprintf_s(L"[重放] 用法: JiYuTrainer.exe replay <目标IP[:端口]> [包序号]\n");
+			wprintf_s(L"      目标带端口时可将指令回发给教师端监听口（端口见嗅探日志的教师端点）\n");
+			return 1;
+		}
+		if (packIdx < 0 || packIdx >= (int)packs.size()) packIdx = (int)packs.size() - 1;
+		auto& p = packs[packIdx];
+		wprintf_s(L"[重放] 将第 %d 包 [%ls]（len=%zu）复制发送到 %ls:%u …\n",
+			packIdx + 1, p.type.c_str(), p.payload.size(), dstIp.c_str(), dstPort);
+		std::wstring err;
+		if (udp_sniffer::Sniffer::SendPayload(p.payload, dstIp, dstPort, &err)) {
+			wprintf_s(L"[重放] 发送成功（极域协议无认证，目标将按教师指令处理）\n");
+			return 0;
+		}
+		wprintf_s(L"[重放] 发送失败：%ls\n", err.c_str());
+		return 1;
 	}
 	if (!appArgInstallMode) {
 		appForceNoDriver = CheckAntiVirusSoftware(appShowAvTest);
@@ -719,7 +840,11 @@ bool JTAppInternal::CheckAppCorrectness()
 
 void JTAppInternal::MergePathString()
 {
-	fullDriverPath = fullDir + L"\\JiYuTrainerDriver.sys";
+	// 驱动按系统架构选择文件名：x86 系统加载 JiYuTrainerDriver_x86.sys，x64 系统加载 JiYuTrainerDriver_x64.sys
+	const wchar_t* drvName = SysHlp::Is64BitOS()
+		? L"JiYuTrainerDriver_x64.sys"
+		: L"JiYuTrainerDriver_x86.sys";
+	fullDriverPath = fullDir + L"\\" + drvName;
 	fullHookerPath = fullDir + L"\\JiYuTrainerHooks.dll";
 	fullSciterPath = fullDir + L"\\sciter.dll";
 }
@@ -766,7 +891,27 @@ void JTAppInternal::InitArgs()
 	if (FindArgInCommandLine(appArgList, appArgCount, L"bugreport") != -1) appIsBugReportMode = true;
 	if (FindArgInCommandLine(appArgList, appArgCount, L"crash-test") != -1) appCrashTestMode = true;
 	if (FindArgInCommandLine(appArgList, appArgCount, L"killst") != -1) appKillStMode = true;
+	// 兼容裸 selfcheck（不带 - 前缀），避免用户漏写横杠时直接进 UI
 	if (FindArgInCommandLine(appArgList, appArgCount, L"selfcheck") != -1) appSelfCheckMode = true;
+	else {
+		for (int i = 1; i < appArgCount; i++) {
+			if (wcscmp(appArgList[i], L"selfcheck") == 0) { appSelfCheckMode = true; break; }
+		}
+	}
+	// sniff [秒]：旁路嗅探极域指令口；replay <IP[:端口]> [包序号]：复制捕获指令到目标 UDP
+	// flood [包序号] [前缀长度]：向本机网段广播+逐 IP 群发捕获指令
+	// 注意：FindArgInCommandLine 只认 -xxx / /xxx 前缀，裸词需像 selfcheck 一样逐个比较
+	appSniffMode = false;
+	appReplayMode = false;
+	appFloodMode = false;
+	for (int i = 1; i < appArgCount; i++) {
+		if (wcscmp(appArgList[i], L"sniff") == 0 || wcscmp(appArgList[i], L"-sniff") == 0 ||
+		    wcscmp(appArgList[i], L"/sniff") == 0) { appSniffMode = true; }
+		if (wcscmp(appArgList[i], L"replay") == 0 || wcscmp(appArgList[i], L"-replay") == 0 ||
+		    wcscmp(appArgList[i], L"/replay") == 0) { appReplayMode = true; }
+		if (wcscmp(appArgList[i], L"flood") == 0 || wcscmp(appArgList[i], L"-flood") == 0 ||
+		    wcscmp(appArgList[i], L"/flood") == 0) { appFloodMode = true; }
+	}
 	if (FindArgInCommandLine(appArgList, appArgCount, L"?") != -1) appCmdHelpMode = true;
 
 	int argFIndex = FindArgInCommandLine(appArgList, appArgCount, L"f");

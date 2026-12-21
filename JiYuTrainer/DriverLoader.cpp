@@ -73,16 +73,16 @@ RECREATE:
 	bRet = StartService(hServiceDDK, NULL, NULL);
 	if (!bRet)
 	{
-		DWORD dwRtn = GetLastError();
-		if (dwRtn != ERROR_IO_PENDING && dwRtn != ERROR_SERVICE_ALREADY_RUNNING)
+		DWORD dwRtnStart = GetLastError();
+		if (dwRtnStart != ERROR_IO_PENDING && dwRtnStart != ERROR_SERVICE_ALREADY_RUNNING)
 		{
-			currentLogger->LogError2(L"Load driver error in StartService : %d", dwRtn);
+			currentLogger->LogError2(L"Load driver error in StartService : %d", dwRtnStart);
 			bRet = FALSE;
 			goto BeforeLeave;
 		}
 		else
 		{
-			if (dwRtn == ERROR_IO_PENDING)
+			if (dwRtnStart == ERROR_IO_PENDING)
 			{
 				bRet = FALSE;
 				goto BeforeLeave;
@@ -246,9 +246,9 @@ BOOL XTestDriverCanUse() {
 	bool isWin7 = SysHlp::GetSystemVersion() == SystemVersionWindows7OrLater;
 	bool isXp = SysHlp::GetSystemVersion() == SystemVersionWindowsXP;
 
+	// 64 位系统现在有 x64 驱动支持了，不再拦截
 	if (SysHlp::Is64BitOS()) {
-		currentLogger->LogWarn(L"驱动不支持 64位 系统");
-		return FALSE;
+		currentLogger->LogInfo(L"检测到 64 位系统，将加载 JiYuTrainerDriver_x64.sys");
 	}
 	if (!SysHlp::IsRunasAdmin() && !isXp) {
 		currentLogger->LogWarn(L"要加载驱动，请以管理员身份运行本程序");

@@ -1,35 +1,52 @@
 ;
-; JiYuTrainerDriver.inf — Minimal INF for root-install (test-sign)
-; 此 INF 仅用于驱动装载测试，实际生产部署需要正确的 WHQL 签名
+; JiYuTrainerDriver.inf — WDM 驱动安装信息（同时支持 x86 和 amd64）
+; Test-sign only — 生产部署需 WHQL / EV 签名
 ;
 [Version]
 Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = "JiYuTrainer"
-DriverVer   = 11/29/2026,1.8.3.6
+DriverVer   = 12/21/2026,1.8.3.7
 
 [SourceDisksNames]
 1 = %DiskDesc%,,,
 
-[SourceDisksFiles]
-JiYuTrainerDriver.sys = 1,,
+; ── x86 ──────────────────────────────────────────────────────────────
+[SourceDisksFiles.x86]
+JiYuTrainerDriver_x86.sys = 1,,
 
-[DestinationDirs]
+[DestinationDirs.x86]
 DefaultDestDir = 12
 
-[JiYuTrainerDriver]
+[JiYuTrainerDriver_x86.NTx86]
 AddReg = JiYuTrainerDriver.AddReg
-CopyFiles = JiYuTrainerDriver.CopyFiles
+CopyFiles = JiYuTrainerDriver_x86.CopyFiles
 
+[JiYuTrainerDriver_x86.CopyFiles]
+JiYuTrainerDriver_x86.sys,,,
+
+; ── amd64 ────────────────────────────────────────────────────────────
+[SourceDisksFiles.amd64]
+JiYuTrainerDriver_x64.sys = 1,,
+
+[DestinationDirs.amd64]
+DefaultDestDir = 12
+
+[JiYuTrainerDriver_x64.NTamd64]
+AddReg = JiYuTrainerDriver.AddReg
+CopyFiles = JiYuTrainerDriver_x64.CopyFiles
+
+[JiYuTrainerDriver_x64.CopyFiles]
+JiYuTrainerDriver_x64.sys,,,
+
+; ── 公共注册表项 ─────────────────────────────────────────────────────
 [JiYuTrainerDriver.AddReg]
-HKR,,ImagePath,0x00000000,"\SystemRoot\System32\drivers\JiYuTrainerDriver.sys"
+HKR,,ImagePath,0x00000000,"\SystemRoot\System32\drivers\JiYuTrainerDriver_x%ARCH%.sys"
 HKR,,Type,0x00010001,1
 HKR,,Start,0x00010001,3
 HKR,,ErrorControl,0x00010001,1
 
-[JiYuTrainerDriver.CopyFiles]
-JiYuTrainerDriver.sys,,,
-
+; ── String substitutions ────────────────────────────────────────────
 [Strings]
 DiskDesc = "JiYuTrainer Driver Disk"
