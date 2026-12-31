@@ -13,6 +13,8 @@ project(JiYuTrainer LANGUAGES C CXX)
 # 注入 DLL 仍保持 -static，运行时无外部依赖，剥离符号不影响导出函数。
 # =============================================================================
 option(ENABLE_SIZE_OPT "Enable size-oriented compile and link optimization" ON)
+# 崩溃分析用：保留符号（配合 WDK cdb 分析 dmp）。默认关闭以保持体积。
+option(ENABLE_SYMBOLS "Keep debug symbols for crash dump analysis" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,18 +27,24 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 # 全局编译选项
+# -fpermissive / -fms-extensions 仅对 C++ 生效（对 C 文件无效且产生 121 条无用警告）
 add_compile_options(
     -Wall
     -Wno-unused-parameter
     -Wno-unused-variable
     -Wno-unused-function
     -Wno-sign-compare
-    -Wno-maybe-uninitialized
+    -Wmaybe-uninitialized
+    -Wshadow
+    -Wlogical-op
+    -Wduplicated-cond
+    -Wnull-dereference
+    -Wno-unknown-pragmas
     -finput-charset=UTF-8
     -fexec-charset=UTF-8
-    -fno-keep-inline-functions
-    -fpermissive
-    -fms-extensions
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-keep-inline-functions>
+    $<$<COMPILE_LANGUAGE:CXX>:-fpermissive>
+    $<$<COMPILE_LANGUAGE:CXX>:-fms-extensions>
 )
 
 # MSVC 安全函数兼容头 - 在每个 stdafx.h 里 #include <windows.h> 之后手工 include
@@ -61,6 +69,8 @@ if(MINGW)
 endif()
 
 # 体积优化：仅在 MinGW 且开关打开时生效，不影响 MSVC / 调试构建
+# 注意：不启用 -flto——i686 MinGW GCC 13.2 在 LTO 链接时触发 ICE
+# (internal compiler error: in binds_to_current_def_p, at symtab.cc:2497)
 if(ENABLE_SIZE_OPT AND MINGW)
     add_compile_options(
         -Os
@@ -70,10 +80,15 @@ if(ENABLE_SIZE_OPT AND MINGW)
         -fno-asynchronous-unwind-tables
     )
     add_link_options(
-        -s
         -Wl,--gc-sections
-        -Wl,--strip-all
     )
+    if(NOT ENABLE_SYMBOLS)
+        add_link_options(-s -Wl,--strip-all)
+    endif()
+    if(ENABLE_SYMBOLS)
+        add_compile_options(-g)
+        add_link_options(-g)
+    endif()
     message(STATUS "[JiYuTrainer] size optimization: ON (-Os + gc-sections + strip)")
 endif()
 

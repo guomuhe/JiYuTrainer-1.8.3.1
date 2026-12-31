@@ -15,6 +15,16 @@ add_library(JiYuTrainerHooks SHARED
     JiYuTrainerHooks.rc
 )
 
+# 第三方库（disasm-lib / mhook）关闭全部警告，保持构建输出干净
+set_source_files_properties(
+    mhook-lib/mhook.cpp
+    disasm-lib/cpu.c
+    disasm-lib/disasm.c
+    disasm-lib/disasm_x86.c
+    disasm-lib/misc.c
+    PROPERTIES COMPILE_OPTIONS "-w"
+)
+
 target_include_directories(JiYuTrainerHooks PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/mhook-lib

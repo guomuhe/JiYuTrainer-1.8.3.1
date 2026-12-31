@@ -37,6 +37,8 @@ enum AppOperation {
 class JTApp
 {
 public:
+	// 多态基类必须虚析构：currentApp 是基类指针指向 JTAppInternal，delete 时需要正确调用派生析构
+	virtual ~JTApp() {}
 
 	/*
 		ж��

@@ -7,9 +7,15 @@
 //#include <winapifamily.h>
 
 #ifndef ___XP_BUILD
+#ifndef WINAPI_PARTITION_DESKTOP
 #define WINAPI_PARTITION_DESKTOP   (WINAPI_FAMILY == WINAPI_FAMILY_DESKTOP_APP)
+#endif
+#ifndef WINAPI_FAMILY
 #define WINAPI_FAMILY WINAPI_FAMILY_DESKTOP_APP
+#endif
+#ifndef WINAPI_FAMILY_PARTITION
 #define WINAPI_FAMILY_PARTITION(Partitions)     (Partitions)
+#endif
 
 #define _WIN32_WINNT_NT4                    0x0400
 #define _WIN32_WINNT_WIN2K                  0x0500

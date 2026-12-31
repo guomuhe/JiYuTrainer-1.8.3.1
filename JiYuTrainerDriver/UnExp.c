@@ -1,9 +1,9 @@
-#include "UnExp.h"
+ï»¿#include "UnExp.h"
 
 PspTerminateThreadByPointer = 0;
 PspExitThread_ PspExitThread = 0;
 
-//ËÑË÷µØÖ·
+//æœç´¢åœ°å€
 ULONG_PTR KxSearchFeatureCodeForAddress(ULONG_PTR StartAddress, PUCHAR FeatureCode, int FeatureCodeSize, int Search_MaxLength)
 {
 	PUCHAR Start_scan = (PUCHAR)StartAddress;
@@ -19,7 +19,7 @@ ULONG_PTR KxSearchFeatureCodeForAddress(ULONG_PTR StartAddress, PUCHAR FeatureCo
 			{
 				if (Start_scan[i + fi] != FeatureCode[fi])
 				{
-					//ÈÎºÎÒ»¸ö×Ö½Ú²»Í¬,¶¼±ê¼ÇÊ§°Ü,Ìø³ö
+					//ä»»ä½•ä¸€ä¸ªå­—èŠ‚ä¸åŒ,éƒ½æ ‡è®°å¤±è´¥,è·³å‡º
 					IsTrue = FALSE;
 					break;
 				}
@@ -28,7 +28,7 @@ ULONG_PTR KxSearchFeatureCodeForAddress(ULONG_PTR StartAddress, PUCHAR FeatureCo
 					if (fi == FeatureCodeSize - 1)
 					{
 						IsTrue = TRUE;
-						//Ö¸¶¨³¤¶ÈµÄ×Ö½Ú¶¼ÏàÍ¬.ÈÏÎªÕÒµ½ÁË
+						//æŒ‡å®šé•¿åº¦çš„å­—èŠ‚éƒ½ç›¸åŒ.è®¤ä¸ºæ‰¾åˆ°äº†
 					}
 				}
 			}
@@ -42,63 +42,63 @@ ULONG_PTR KxSearchFeatureCodeForAddress(ULONG_PTR StartAddress, PUCHAR FeatureCo
 	}
 	return Real_address;
 }
-//»ñÈ¡ PspTerminateThreadByPointer 32/64 ËùÓĞWin
+//è·å– PspTerminateThreadByPointer 32/64 æ‰€æœ‰Win
 //0 : 32 0x50 64 0xA0
 //0x50,0xe8 (push eax call XXXX) / 0xA0,0xe8 (mov r8b call XXXX)
 ULONG_PTR KxGetPspTerminateThreadByPointerAddressX_7Or8Or10(UCHAR FeatureCode0)
 {
-	//Õª³­µÄ´úÂë
+	//æ‘˜æŠ„çš„ä»£ç 
 	UNICODE_STRING  FunName;
-	UCHAR FeatureCode[2]; //ÌØÕ÷Âë
+	UCHAR FeatureCode[2]; //ç‰¹å¾ç 
 	FeatureCode[0] = FeatureCode0;
 	FeatureCode[1] = 0xe8;
 
-	ULONG_PTR   FeatureAddress = 0; //ÕÒµ½µÄÌØÕ÷ÂëµÄÊ×µØÖ·
+	ULONG_PTR   FeatureAddress = 0; //æ‰¾åˆ°çš„ç‰¹å¾ç çš„é¦–åœ°å€
 	ULONG_PTR   FunAddress = 0;
-	ULONG_PTR   RetAddress = 0;//×îÖÕ·µ»Ø
+	ULONG_PTR   RetAddress = 0;//æœ€ç»ˆè¿”å›
 	ULONG_PTR   FunAdd = 0;
 
 	RtlInitUnicodeString(&FunName, L"PsTerminateSystemThread");
 	FunAdd = (ULONG_PTR)MmGetSystemRoutineAddress(&FunName);
 
-	//Ê×ÏÈ»ñÈ¡PsTerminateSystemThreadÕâ¸öº¯ÊıµØÖ·.ÆäÊµÕâ¸ö¾ÍÊÇÖ±½Óµ÷ÓÃµÄPspTerminateThreadByPointer
-	//Õâ¸öº¯Êı±¾Éí·Ç³£¶ÌĞ¡,ËùÒÔÍ¨¹ıËÑË÷ÌØÕ÷.¶¨Î»call È»ºó½«callµÄµØÖ·ÄÃ³öÀ´²¢½øĞĞÔËËã¼´¿É
+	//é¦–å…ˆè·å–PsTerminateSystemThreadè¿™ä¸ªå‡½æ•°åœ°å€.å…¶å®è¿™ä¸ªå°±æ˜¯ç›´æ¥è°ƒç”¨çš„PspTerminateThreadByPointer
+	//è¿™ä¸ªå‡½æ•°æœ¬èº«éå¸¸çŸ­å°,æ‰€ä»¥é€šè¿‡æœç´¢ç‰¹å¾.å®šä½call ç„¶åå°†callçš„åœ°å€æ‹¿å‡ºæ¥å¹¶è¿›è¡Œè¿ç®—å³å¯
 	FeatureAddress = KxSearchFeatureCodeForAddress(FunAdd, FeatureCode, 2, 0x27);
-	//PsTerminateSystemThreadº¯ÊıĞèÒªËÑË÷µÄ³¤¶È0x27
+	//PsTerminateSystemThreadå‡½æ•°éœ€è¦æœç´¢çš„é•¿åº¦0x27
 	if (FeatureAddress != 0) {
 		RtlCopyMemory(&FunAddress, (ULONG_PTR*)(FeatureAddress + 2), 4);
 
-		//Ä¿±êµØÖ·=ÏÂÌõÖ¸ÁîµÄµØÖ·+»úÆ÷ÂëE8ºóÃæËù¸úµÄ32Î»Êı
-		//×¢Òâ£¬»úÆ÷ÂëE8ºóÃæËù¸úµÄ32Î»Êı ÊÇ little-endian ¸ñÊ½µÄ£¬µÍ8Î»ÔÚÇ°£¬¸ß8Î»ÔÚºó
+		//ç›®æ ‡åœ°å€=ä¸‹æ¡æŒ‡ä»¤çš„åœ°å€+æœºå™¨ç E8åé¢æ‰€è·Ÿçš„32ä½æ•°
+		//æ³¨æ„ï¼Œæœºå™¨ç E8åé¢æ‰€è·Ÿçš„32ä½æ•° æ˜¯ little-endian æ ¼å¼çš„ï¼Œä½8ä½åœ¨å‰ï¼Œé«˜8ä½åœ¨å
 		RetAddress = FunAddress + (FeatureAddress + 2 + 4);
 	}
 	return RetAddress;
 }
 
-//»ñÈ¡ PspExitThread 32/64 ËùÓĞWin
+//è·å– PspExitThread 32/64 æ‰€æœ‰Win
 ULONG_PTR KxGetPspExitThread_32_64() {
 	ULONG_PTR i = 0;
 	ULONG_PTR callcode = 0;
 	ULONG_PTR  curcodeptr = 0;
 	ULONG_PTR RetAddress = 0;
-	ULONG_PTR AddressPTTBP = (ULONG_PTR)PspTerminateThreadByPointer;//PspTerminateThreadByPointerµØÖ·
+	ULONG_PTR AddressPTTBP = (ULONG_PTR)PspTerminateThreadByPointer;//PspTerminateThreadByPointeråœ°å€
 	PUCHAR Scan = (PUCHAR)AddressPTTBP;
 
 	if (AddressPTTBP != 0)
 	{
-		//²î²»¶àËÑË÷0x60°É
+		//å·®ä¸å¤šæœç´¢0x60å§
 		for (i = 1; i < 0x60; i++)
 		{
 			curcodeptr = (ULONG_PTR)&Scan[i];
 			if (MmIsAddressValid((PVOID)curcodeptr))
 			{
-				if (Scan[i] == 0xe8/*call immed16 ¶¨Î»Î»ÖÃ (Ò»¹² 5 ×Ö½Ú) */
-					&& Scan[i + 5] == 0xcc/*int 3*/)//¾­¹ı·´»ã±à£¬Ã¿¸öÏµÍ³call PspExitThreadºóÃæ¶¼ÊÇint 3£¬
-					//¶øÇ°ÃæµÄÖ¸Áî²»Ò»Ñù£¬£¬ËùÒÔÊ¹ÓÃ´Ë·½·¨×î±£ÏÕ
+				if (Scan[i] == 0xe8/*call immed16 å®šä½ä½ç½® (ä¸€å…± 5 å­—èŠ‚) */
+					&& Scan[i + 5] == 0xcc/*int 3*/)//ç»è¿‡åæ±‡ç¼–ï¼Œæ¯ä¸ªç³»ç»Ÿcall PspExitThreadåé¢éƒ½æ˜¯int 3ï¼Œ
+					//è€Œå‰é¢çš„æŒ‡ä»¤ä¸ä¸€æ ·ï¼Œï¼Œæ‰€ä»¥ä½¿ç”¨æ­¤æ–¹æ³•æœ€ä¿é™©
 				{
-					//Ä¿±êµØÖ·=»úÆ÷Âë+5+Ô­Ê¼µØÖ·
-					RtlMoveMemory(&callcode, (PVOID)(curcodeptr + 1), 4);//Ìø×ªµØÖ·
-					RetAddress = (ULONG_PTR)((curcodeptr/*»úÆ÷Âë*/ + 5 + callcode) & 0x0000ffffffff);
+					//ç›®æ ‡åœ°å€=æœºå™¨ç +5+åŸå§‹åœ°å€
+					RtlMoveMemory(&callcode, (PVOID)(curcodeptr + 1), 4);//è·³è½¬åœ°å€
+					RetAddress = (ULONG_PTR)((curcodeptr/*æœºå™¨ç */ + 5 + callcode) & 0x0000ffffffff);
 					break;
 				}
 			}

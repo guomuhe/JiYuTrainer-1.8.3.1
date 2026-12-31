@@ -24,6 +24,29 @@ static MainWindow* g_pickTarget = nullptr;
 #define WM_PICK_RESULT (WM_USER + 0x200)
 #define WM_PICK_CANCEL (WM_USER + 0x201)
 
+// 热键链路即时诊断日志：写 %TEMP%\jy_hotkey.log，逐条 CreateFile/WriteFile/CloseHandle。
+// 不能用 currentLogger（其回调在 DOM 完成后才生效，且 UI 日志与被强杀时的缓冲都会丢日志）。
+static void HotkeyTrace(const wchar_t* fmt, ...) {
+	WCHAR buf[1024] = { 0 }, line[1200] = { 0 };
+	va_list ap; va_start(ap, fmt);
+	_vsnwprintf_s(buf, _countof(buf), _TRUNCATE, fmt, ap);
+	va_end(ap);
+	SYSTEMTIME st; GetLocalTime(&st);
+	swprintf_s(line, L"[%02d:%02d:%02d.%03d] %s",
+		st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, buf);
+	WCHAR path[MAX_PATH];
+	wcscpy_s(path, SysHlp::GetTempPath());
+	wcscat_s(path, L"jy_hotkey.log");
+	HANDLE h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+		NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h != INVALID_HANDLE_VALUE) {
+		DWORD written;
+		WriteFile(h, line, (DWORD)(wcslen(line) * sizeof(WCHAR)), &written, NULL);
+		WriteFile(h, L"\r\n", 4, &written, NULL);
+		CloseHandle(h);
+	}
+}
+
 // 低级鼠标钩子：左键选目标，右键取消
 static LRESULT CALLBACK PickMouseHook(int nCode, WPARAM wParam, LPARAM lParam) {
 	if (nCode >= 0 && g_pickTarget) {
@@ -98,29 +121,55 @@ static BOOL CALLBACK EnumOwnedNoTopMost(HWND hwnd, LPARAM lParam) {
 std::set<HWND> MainWindow::m_hiddenOwnedWnds;
 
 void MainWindow::HideAllOwnedWindows() {
-	// === 1. 隐藏所有 owned 于主窗口的可见窗口（HelpWindow, AttackWindow 等）===
+	// ============================================================
+	// ★★★ 崩溃根因修复（2026-11-30 dump 实证）★★★
+	// 崩溃点 mov eax,[ebx+0x18]（读 this->_hWnd）紧跟在 EnumWindows 回调之后：
+	//   EnumWindows 的回调 lambda 在此 MinGW/MSVC 混编 + Sciter 重入场景下
+	//   没有保存 callee-save 寄存器 ebx，导致回调返回后编译器缓存的 this
+	//   (ebx) 被污染成 HWND 形态垃圾（0x10148），随后 this->_hWnd 崩溃。
+	// 对策：
+	//   1) self 声明为 volatile，强制每次从栈读取，禁止缓存进 ebx；
+	//   2) _hWnd 等成员在 EnumWindows 之前一次性取到局部句柄；
+	//   3) 每次 EnumWindows 之后重新从 s_active 取回 self 并校验。
+	// ============================================================
+	MainWindow* volatile self = this;
+	if (!self || !self->_hWnd || !::IsWindow(self->_hWnd)) return;
+	const HWND mainHwnd = self->_hWnd;
+
+	// ★ 悬浮窗基础窗口句柄提前取到局部（EnumWindows 重入期间 m_floatingWnd
+	//   可能被销毁，之后不得再解引用）
+	const HWND hiddenOwner = self->m_floatingWnd ? self->m_floatingWnd->GetOwnerHidden() : nullptr;
+	const HWND floatingHwnd = self->m_floatingWnd ? self->m_floatingWnd->GetHwnd() : nullptr;
+	HWND pickOverlay = (::FindWindowW(L"JyuPickOverlay", nullptr));
+
+	// 先把主窗口当前可见的 owned 窗口收集到局部集合，再统一隐藏。
+	// 之前的写法在 EnumWindows 回调里直接 ShowWindow：隐藏 JyuHiddenOwner
+	// （悬浮窗的宿主，owner 恰为主窗口）会连锁隐藏悬浮窗并重入窗口过程，
+	// 引发主窗口被销毁 → 本函数返回后访问悬空成员 → 0xC0000005。
+	struct EnumCtx1 { HWND owner; std::set<HWND>* toHide; };
+	std::set<HWND> toHide1;
+	EnumCtx1 ctx1 = { mainHwnd, &toHide1 };
 	::EnumWindows([](HWND hwnd, LPARAM lParam) -> BOOL {
-		MainWindow* self = (MainWindow*)lParam;
+		EnumCtx1* c = (EnumCtx1*)lParam;
 		if (!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) return TRUE;
-		if (::GetWindow(hwnd, GW_OWNER) == self->_hWnd) {
-			self->m_hiddenOwnedWnds.insert(hwnd);
-			::ShowWindow(hwnd, SW_HIDE);
-		}
+		if (::GetWindow(hwnd, GW_OWNER) != c->owner) return TRUE;
+		// ★ 排除悬浮窗基础窗口（与降级逻辑 ClassNameEq 排除项保持一致）
+		if (ClassNameEq(hwnd, L"JyuHiddenOwner")) return TRUE;
+		c->toHide->insert(hwnd);
 		return TRUE;
-	}, (LPARAM)this);
+	}, (LPARAM)&ctx1);
+
+	// ★ EnumWindows 回调可能污染编译器缓存的 this(ebx)，重新从 s_active 取回
+	self = s_active;
+	if (!self || !::IsWindow(mainHwnd)) return;
+	for (HWND h : toHide1) ::ShowWindow(h, SW_HIDE);
 
 	// === 2. 隐藏所有 owned 于 FloatingWindow hidden owner 的窗口 ===
 	//     （窗口列表对话框等，但保留圆形悬浮窗 + 拾取覆盖）
-	HWND hiddenOwner = m_floatingWnd ? m_floatingWnd->GetOwnerHidden() : nullptr;
-	HWND floatingHwnd = m_floatingWnd ? m_floatingWnd->GetHwnd() : nullptr;
-	struct EnumCtx { HWND owner; HWND keep1; HWND keep2; MainWindow* self; };
-	HWND pickOverlay = nullptr;  // 拾取覆盖窗口（owned 于 hidden owner，也保持可见）
-	if (m_floatingWnd && m_floatingWnd->IsPickMode()) {
-		// 拾取覆盖窗口句柄暂时拿不到，但可以通过 FindWindow 查类名
-		pickOverlay = ::FindWindowW(L"JyuPickOverlay", nullptr);
-	}
-	EnumCtx ctx = { hiddenOwner, floatingHwnd, pickOverlay, this };
+	std::set<HWND> toHide2;
 	if (hiddenOwner && ::IsWindow(hiddenOwner)) {
+		struct EnumCtx { HWND owner; HWND keep1; HWND keep2; std::set<HWND>* toHide; };
+		EnumCtx ctx = { hiddenOwner, floatingHwnd, pickOverlay, &toHide2 };
 		::EnumWindows([](HWND hwnd, LPARAM lParam) -> BOOL {
 			EnumCtx* c = (EnumCtx*)lParam;
 			if (!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) return TRUE;
@@ -130,13 +179,21 @@ void MainWindow::HideAllOwnedWindows() {
 			// 只隐藏对话框类窗口（粗略：尺寸 > 200×150）
 			RECT rc; ::GetWindowRect(hwnd, &rc);
 			if ((rc.right - rc.left) > 200 && (rc.bottom - rc.top) > 150) {
-				c->self->m_hiddenOwnedWnds.insert(hwnd);
-				::ShowWindow(hwnd, SW_HIDE);
+				c->toHide->insert(hwnd);
 			}
 			return TRUE;
 		}, (LPARAM)&ctx);
 	}
-	m_mainHidden = true;
+
+	// ★ 第二次 EnumWindows 之后再次重新取回 self（防止 ebx 再次被污染）
+	self = s_active;
+	if (!self) return;
+	if (::IsWindow(mainHwnd)) {
+		for (HWND h : toHide2) ::ShowWindow(h, SW_HIDE);
+		self->m_hiddenOwnedWnds.insert(toHide1.begin(), toHide1.end());
+		self->m_hiddenOwnedWnds.insert(toHide2.begin(), toHide2.end());
+	}
+	self->m_mainHidden = true;
 }
 
 void MainWindow::RestoreAllOwnedWindows() {
@@ -157,6 +214,7 @@ int screenWidth, screenHeight;
 
 MainWindow::MainWindow()
 {
+	s_active = this;
 	currentLogger = currentApp->GetLogger();
 
 	asset_add_ref();
@@ -183,6 +241,13 @@ MainWindow::MainWindow()
 }
 MainWindow::~MainWindow()
 {
+	Cleanup();
+}
+void MainWindow::Cleanup()
+{
+	// 进程退出路径显式调用；不再依赖 delete（sciter 引擎在窗口销毁后
+	// 仍可能回调脚本入口，若此时对象已析构 → use-after-free 崩溃）
+	if (s_active == this) s_active = nullptr;
 	fuck();
 	if (g_pickMouseHook) { ::UnhookWindowsHookEx(g_pickMouseHook); g_pickMouseHook = nullptr; }
 	if (hwndOwnerHidden) { ::DestroyWindow(hwndOwnerHidden); hwndOwnerHidden = nullptr; }
@@ -215,9 +280,14 @@ bool MainWindow::initClass()
 		return TRUE;
 	return FALSE;
 }
+MainWindow* MainWindow::s_active = nullptr;
+
 MainWindow* MainWindow::ptr(HWND hwnd)
 {
-	return reinterpret_cast<MainWindow*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
+	// 单实例互斥保证进程内只有一个 MainWindow；
+	// 不再依赖 GWLP_USERDATA（Sciter 重入下 userdata 会被窗口句柄值覆盖，
+	// 导致 self 变成 HWND 形态的垃圾指针 → 点叉关闭 0xC0000005）。
+	return s_active;
 }
 bool MainWindow::init()
 {
@@ -332,6 +402,8 @@ sciter::value MainWindow::docunmentComplete()
 }
 sciter::value MainWindow::exitClick()
 {
+	// 守卫：窗口句柄失效时直接忽略（配合 wndProc 的空指针防御）
+	if (!_hWnd || !::IsWindow(_hWnd)) return sciter::value::null();
 	SendMessage(_hWnd, WM_SYSCOMMAND, SC_CLOSE, NULL);
 	return sciter::value::null();
 }
@@ -397,6 +469,12 @@ void MainWindow::OnWmDestroy()
 }
 void MainWindow::OnWmHotKey(WPARAM wParam)
 {
+	HWND fg = GetForegroundWindow();
+	DWORD fgPid = 0;
+	if (fg) GetWindowThreadProcessId(fg, &fgPid);
+	HotkeyTrace(L"[WM_HOTKEY] id=%d (hide=%d showhide=%d) fg=0x%p pid=%lu worker=%p",
+		(int)wParam, hotkeyHideFocus, hotkeyShowHide, (void*)fg, fgPid, (void*)currentWorker);
+
 	if (wParam == hotkeyShowHide) {
 
 		if (IsWindowVisible(_hWnd)) {
@@ -681,8 +759,13 @@ void MainWindow::OnRunCmd(LPCWSTR cmd)
 			currentLogger->Log(L"当前版本是：%hs", CURRENT_VERSION);
 		}
 		else if (cmd == L"crash") {
+#if _DEBUG
 			currentLogger->Log(L"测试崩溃功能");
 			currentApp->RunOperation(AppOperation3);
+#else
+			// 修复 P0-5：发布构建不再执行故意崩溃（原实现为野指针写入）
+			ShowFastMessage(L"测试崩溃功能已禁用", L"发布构建不包含故意崩溃测试，避免误操作导致程序异常退出。");
+#endif
 		}
 		else if (cmd == L"exit" || cmd == L"quit") {
 			currentWorker->RunOperation(TrainerWorkerOpStopInjectHook);
@@ -698,6 +781,7 @@ void MainWindow::OnRunCmd(LPCWSTR cmd)
 }
 void MainWindow::OnFirstShow()
 {
+	HotkeyTrace(L"[OnFirstShow] ENTER hwnd=0x%p worker=%p", (void*)_hWnd, (void*)currentWorker);
 	//热键
 	hotkeyShowHide = GlobalAddAtom(L"HotKeyShowHide");
 	hotkeySwFull = GlobalAddAtom(L"HotKeySwFull");
@@ -726,7 +810,10 @@ void MainWindow::OnFirstShow()
 
 	// ALT+H 隐藏焦点窗口
 	mod = MOD_ALT; vk = 'H';
-	if (!RegisterHotKey(_hWnd, hotkeyHideFocus, mod, vk))
+	BOOL hkHide = RegisterHotKey(_hWnd, hotkeyHideFocus, mod, vk);
+	HotkeyTrace(L"[OnFirstShow] RegisterHotKey ALT+H id=%d mod=%u vk=0x%02X ret=%d err=%lu",
+		hotkeyHideFocus, mod, vk, (int)hkHide, GetLastError());
+	if (!hkHide)
 		currentLogger->LogWarn(L"热键 ALT+H 隐藏焦点窗口 注册失败：%d", GetLastError());
 
 	// ALT+Y 置顶焦点窗口
@@ -774,7 +861,11 @@ void MainWindow::OnFirstShow()
 	}
 
 	//运行更新
-	CreateThread(NULL, NULL, (LPTHREAD_START_ROUTINE)UpdateThread, this, 0, NULL);
+	// ★ 已禁用后台自动更新检查线程（UpdateThread）：PAGE_GUARD 排查证实
+	//   该线程的 curl/std::string 操作存在堆越界写（破坏 FloatingWindow
+	//   对象与指针），点叉隐藏窗口触发相关内存访问即崩溃。
+	//   "检查更新"按钮（link_checkupdate）功能保留，可手动触发。
+	// CreateThread(NULL, NULL, (LPTHREAD_START_ROUTINE)UpdateThread, this, 0, NULL);
 
 	currentLogger->LogInfo(L"控制器已启动");
 
@@ -1179,7 +1270,7 @@ void MainWindow::CloseCmdsTip() {
 	root.call_function("close_cmds_tip");
 }
 void MainWindow::GetUpdateInfo() {
-	CHAR newUpdateMessage[256];
+	CHAR newUpdateMessage[256] = { 0 };
 	if (JUpdater_GetUpdateNew(newUpdateMessage, 256))
 		update_message_text.set_html((UCHAR*)newUpdateMessage, strlen(newUpdateMessage));
 	update_message_newver.set_text(JUpdater_GetUpdateNewVer());
@@ -1380,10 +1471,16 @@ void MainWindow::SetTaskbarIconVisible(bool show) {
 	}
 }
 void MainWindow::ShowTrayBaloonTip(const wchar_t* title, const wchar_t* text) {
-	lstrcpy(nid.szInfo, text);
-	nid.dwInfoFlags = NIIF_INFO;
-	lstrcpy(nid.szInfoTitle, title);
-	Shell_NotifyIcon(NIM_MODIFY, &nid);
+	// 显式使用 W 版 API + 全新清零结构：避免任何 ANSI/残留数据污染气泡文本
+	NOTIFYICONDATAW nidw = {};
+	nidw.cbSize = sizeof(nidw);
+	nidw.hWnd = nid.hWnd;
+	nidw.uID = nid.uID;
+	nidw.uFlags = NIF_INFO;
+	nidw.dwInfoFlags = NIIF_INFO;
+	lstrcpyW(nidw.szInfo, text);
+	lstrcpyW(nidw.szInfoTitle, title);
+	Shell_NotifyIconW(NIM_MODIFY, &nidw);
 }
 
 // === 防屏录拾取模式实现 ===
@@ -1431,7 +1528,11 @@ void MainWindow::OnAntiCapturePicked(HWND hwnd) {
 		return;
 	}
 
-	BOOL ok = fnSDA(hwnd, 1);
+	// ★ 防录屏标志升级：WDA_MONITOR(1) 对现代录屏（OBS/Game Bar 的 WGC 窗口采集）无效，
+	//   必须用 WDA_EXCLUDEFROMCAPTURE(0x11, Win10 2004+) —— GDI 截屏变黑/移除 + WGC 中整个消失。
+	//   旧系统设 0x11 失败时回退 WDA_MONITOR。
+	BOOL ok = fnSDA(hwnd, 0x11);		// WDA_EXCLUDEFROMCAPTURE
+	if (!ok) ok = fnSDA(hwnd, 1);		// 回退 WDA_MONITOR（旧系统）
 	::ShowWindow(_hWnd, SW_RESTORE);
 	if (ok) {
 		::Beep(2400, 200);  // 成功
@@ -1449,6 +1550,13 @@ LRESULT CALLBACK MainWindow::wndProc(HWND hWnd, UINT message, WPARAM wParam, LPA
 	if (handled)
 		return lr;
 	//SCITER integration ends
+
+	// 防御：OnWmDestroy 会把 USERDATA 清零，而窗口销毁完成前仍会有
+	// WM_TIMER/WM_PAINT 等消息到达；此时 ptr(hWnd)==NULL，若不拦截会在
+	// 空指针上调用成员函数导致 0xC0000005（点叉关闭后崩溃的根因）。
+	// WM_CREATE 例外：此时 USERDATA 尚未设置，self 取自 lParam。
+	if (message != WM_CREATE && !ptr(hWnd))
+		return DefWindowProc(hWnd, message, wParam, lParam);
 
 	MainWindow* self = NULL;
 
@@ -1471,10 +1579,16 @@ LRESULT CALLBACK MainWindow::wndProc(HWND hWnd, UINT message, WPARAM wParam, LPA
 	case WM_COPYDATA: {
 		self = ptr(hWnd);
 		PCOPYDATASTRUCT  pCopyDataStruct = (PCOPYDATASTRUCT)lParam;
-		if (pCopyDataStruct->cbData > 0)
+		// 修复 P0-3：cbData 是字节数，而 wcsncpy_s 第三参数是字符数。
+		// 旧实现直接传 cbData：>=256 字符时目标缓冲区溢出并触发 invalid parameter handler 终止进程；
+		// 同时校验 lpData 非空，并将拷贝长度限制在 recvData 容量 - 1 以内（保证结尾 NUL）。
+		if (pCopyDataStruct && pCopyDataStruct->lpData && pCopyDataStruct->cbData >= sizeof(WCHAR))
 		{
 			WCHAR recvData[256] = { 0 };
-			wcsncpy_s(recvData, (WCHAR *)pCopyDataStruct->lpData, pCopyDataStruct->cbData);
+			const size_t srcChars = pCopyDataStruct->cbData / sizeof(WCHAR);
+			const size_t maxChars = _countof(recvData) - 1;
+			const size_t copyChars = srcChars < maxChars ? srcChars : maxChars;
+			wcsncpy_s(recvData, _countof(recvData), static_cast<const WCHAR*>(pCopyDataStruct->lpData), copyChars);
 			if (self->currentWorker) self->currentWorker->HandleMessageFromDll(recvData);
 		}
 		break;
@@ -1526,7 +1640,7 @@ LRESULT CALLBACK MainWindow::wndProc(HWND hWnd, UINT message, WPARAM wParam, LPA
 	}
 	case WM_HOTKEY: self = ptr(hWnd);  self->OnWmHotKey(wParam); break;
 	case WM_DESTROY: self = ptr(hWnd); self->OnWmDestroy(); break;
-	case WM_TIMER:  self = ptr(hWnd); self->OnWmTimer(wParam);
+	case WM_TIMER:  self = ptr(hWnd); self->OnWmTimer(wParam); break;
 	case WM_USER: self = ptr(hWnd); self->OnWmUser(wParam, lParam); break;
 	case WM_PICK_RESULT: {
 		self = ptr(hWnd);

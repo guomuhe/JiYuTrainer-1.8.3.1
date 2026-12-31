@@ -26,6 +26,11 @@ class MainWindow : public sciter::host<MainWindow>, public sciter::event_handler
 	HWND _hWnd;
 	bool _firstShow = true;
 
+	// 进程内唯一活动实例（单实例互斥保证）。
+	// 不要依赖 GWL_USERDATA 传递 this：Sciter 消息重入场景下 userdata
+	// 可能被窗口句柄值覆盖（点叉崩溃 0xC0000005 的根因）。
+	static MainWindow* s_active;
+
 	static LRESULT CALLBACK	wndProc(HWND, UINT, WPARAM, LPARAM);
 	static MainWindow* ptr(HWND hwnd);
 
@@ -40,6 +45,7 @@ public:
 
 	MainWindow();
 	~MainWindow();
+	void Cleanup();   // 显式清理（托盘/钩子/悬浮窗/保护），进程退出前调用
 	bool init(); // instance
 	bool isValid() const { return _hWnd != 0; }
 

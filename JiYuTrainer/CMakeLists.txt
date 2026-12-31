@@ -25,6 +25,7 @@ set(MAIN_SOURCES
     SysHlp.cpp
     TrainerWorker.cpp
     TxtUtils.cpp
+    UdpSniffer.cpp
     window_utils.cpp
     inject.cpp
     herpaderp.cpp
@@ -44,6 +45,13 @@ target_include_directories(JiYuTrainer PRIVATE
 
 # rc 内嵌 ..\Release\JyuHideHook.dll，需先构建出该 DLL
 add_dependencies(JiYuTrainer JyuHideHook)
+
+# 第三方压缩库关闭全部警告
+set_source_files_properties(
+    XZip.cpp
+    XUnzip.cpp
+    PROPERTIES COMPILE_OPTIONS "-w"
+)
 
 target_include_directories(JiYuTrainer PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -78,6 +86,7 @@ target_link_libraries(JiYuTrainer PRIVATE
     oleaut32
     uuid
     msimg32  # ★ GradientFill 渐变
+    version  # ★ 极域版本指纹读取（GetFileVersionInfo/VerQueryValue）
 )
 
 # é™æ€é“¾æŽ?MinGW è¿è¡Œæ—¶ï¼Œä½?exe å¤åˆ¶å³ç”¨ï¼Œæ— éœ€æºå¸¦ libgcc/libstdc++/libwinpthread
@@ -87,4 +96,17 @@ set_target_properties(JiYuTrainer PROPERTIES
     WIN32_EXECUTABLE TRUE
     OUTPUT_NAME "JiYuTrainer"
 )
+
+# 64 位目标的隐藏链（Alt+H）依赖：32 位主程序无法直接向 64 位进程注入，
+# 需由同目录的 JyuInject64.exe 加载 JyuHideHook64.dll。二者由 MSVC x64
+# 独立构建（见 tools/JyuInject64），此处仅保证每次构建都同步到输出目录。
+foreach(_dep JyuHideHook64.dll JyuInject64.exe)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/Release/${_dep}")
+        add_custom_command(TARGET JiYuTrainer POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CMAKE_SOURCE_DIR}/Release/${_dep}"
+                    "$<TARGET_FILE_DIR:JiYuTrainer>/${_dep}"
+            COMMENT "[JiYuTrainer] sync ${_dep}")
+    endif()
+endforeach()
 

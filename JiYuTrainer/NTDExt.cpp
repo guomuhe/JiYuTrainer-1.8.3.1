@@ -34,11 +34,23 @@ namespace NTDExt
 // ==================== 辅助函数 ====================
 
 // 记录日志
+// 注意：Release 下也需要落盘诊断（Alt+H 隐藏链跨进程注入失败时，原 _DEBUG-only
+// OutputDebugStringW 无法定位问题）。逐次打开/写入/关闭，保证进程被强杀也不丢日志。
 void LogMessage(const wchar_t* msg)
 {
 #ifdef _DEBUG
     OutputDebugStringW(msg);
 #endif
+    wchar_t path[MAX_PATH] = {};
+    if (!GetTempPathW(MAX_PATH, path)) return;
+    wcscat_s(path, L"jy_hide.log");
+    HANDLE h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(h, msg, (DWORD)(wcslen(msg) * sizeof(wchar_t)), &written, nullptr);
+    WriteFile(h, L"\r\n", 4, &written, nullptr);
+    CloseHandle(h);
 }
 
 // 运行一个命令并等待完成

@@ -298,14 +298,19 @@ VOID DisableWriteProtect(ULONG oldAttr)
 VOID EnableWriteProtect(PULONG pOldAttr)
 {
 	ULONG uAttr;
+#if defined(_M_IX86)
 	_asm
 	{
 		cli;
 		mov  eax, cr0;
 		mov  uAttr, eax;
-		and  eax, 0FFFEFFFFh; // CR0 16 BIT = 0 
+		and  eax, 0FFFEFFFFh; // CR0 16 BIT = 0
 		mov  cr0, eax;
 	};
-	//保存原有的 CRO 属性 
+#else
+	uAttr = __readcr0();
+	__writecr0(uAttr & 0xFFFEFFFF);
+#endif
+	//保存原有的 CRO 属性
 	*pOldAttr = uAttr;
 }

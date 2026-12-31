@@ -77,7 +77,10 @@ void FloatingWindow::ApplyAntiCapture(HWND hWnd) {
 			"SetWindowDisplayAffinity");
 	}
 	if (fnSDA && hWnd) {
-		fnSDA(hWnd, 1);  // WDA_EXCLUDEFROMCAPTURE
+		// ★ 修正：注释原意即 WDA_EXCLUDEFROMCAPTURE，旧代码误传 1（WDA_MONITOR，
+		//   对 OBS/Game Bar 等 WGC 采集无效）；旧系统设 0x11 失败时回退 WDA_MONITOR。
+		if (!fnSDA(hWnd, 0x11))  // WDA_EXCLUDEFROMCAPTURE
+			fnSDA(hWnd, 1);      // 回退 WDA_MONITOR
 	}
 }
 
@@ -889,7 +892,11 @@ static LRESULT CALLBACK WndListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 			typedef BOOL(WINAPI* SDA_t)(HWND, DWORD);
 			static SDA_t fnSDA = nullptr;
 			if (!fnSDA) fnSDA = (SDA_t)::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "SetWindowDisplayAffinity");
-			if (fnSDA) fnSDA(pDlg->selectedHwnd, 1);
+			if (fnSDA) {
+				// ★ 同 MainWindow::OnAntiCapturePicked：优先 WDA_EXCLUDEFROMCAPTURE（防 WGC/OBS 现代录屏），旧系统回退 WDA_MONITOR
+				if (!fnSDA(pDlg->selectedHwnd, 0x11))
+					fnSDA(pDlg->selectedHwnd, 1);
+			}
 		}
 		break;
 	}

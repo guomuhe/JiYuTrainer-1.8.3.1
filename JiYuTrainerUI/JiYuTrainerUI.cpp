@@ -168,7 +168,19 @@ int JiYuTrainerUIRunMain()
 	int result = currentMainWindow->RunLoop();
 	DBG("RunLoop returned %d\n", result);
 
-	delete currentMainWindow;
+	// 排空残留消息后，仅执行清理（托盘/钩子/悬浮窗/保护还原）。
+	// 不再 delete currentMainWindow：sciter 引擎在窗口销毁后仍可能回调
+	// 脚本入口，此时对象若已析构 → use-after-free（点叉崩溃根因）。
+	// 进程即将退出，对象内存由 OS 回收。
+	{
+		MSG drain;
+		int guard = 0;
+		while (guard++ < 200 && PeekMessageW(&drain, NULL, 0, 0, PM_REMOVE)) {
+			TranslateMessage(&drain);
+			DispatchMessageW(&drain);
+		}
+	}
+	currentMainWindow->Cleanup();
 	DBG("=== DONE ===\n");
 	fclose(g_dbg);
 	return result;

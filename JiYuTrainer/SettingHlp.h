@@ -7,6 +7,8 @@
 class SettingHlp
 {
 public:
+	// 多态基类必须虚析构
+	virtual ~SettingHlp() {}
 	virtual bool GetSettingBool(LPCWSTR key, bool defaultValue = true, LPCWSTR appKey = SETTING_DAFAULT_APP_KEY) { return false; }
 	virtual int GetSettingInt(LPCWSTR key, int defaultValue = 0, LPCWSTR appKey = SETTING_DAFAULT_APP_KEY) { return 0; }
 	virtual std::wstring GetSettingStr(LPCWSTR key, LPCWSTR defaultValue = L"", size_t bufferSize = 32, LPCWSTR appKey = SETTING_DAFAULT_APP_KEY) { return std::wstring(); }

@@ -145,7 +145,7 @@ bool SysHlp::EnableDebugPriv(const wchar_t * name)
 }
 bool SysHlp::IsRunasAdmin()
 {
-	if (_IsRunasAdmin = -1)
+	if (_IsRunasAdmin == -1)
 	{
 		BOOL bElevated = FALSE;
 		HANDLE hToken = NULL;

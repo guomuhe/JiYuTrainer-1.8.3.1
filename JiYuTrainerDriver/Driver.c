@@ -74,8 +74,11 @@ NTSTATUS DriverEntry(IN PDRIVER_OBJECT pDriverObject, IN PUNICODE_STRING pRegPat
 	ntStatus = IoCreateSymbolicLink(&DeviceLinkName, &DeviceObjectName);
 	if (!NT_SUCCESS(ntStatus))
 	{
-		KdPrint(("Couldn't create symbolic link\n"));
+		// 修复 P1-5：符号链接创建失败必须返回失败状态，否则用户层会认为驱动
+		// 加载成功并继续下发 IOCTL（此时设备对象已被删除，且无符号链接可打开）。
+		KdPrint(("Couldn't create symbolic link : 0x%08X\n", ntStatus));
 		IoDeleteDevice(deviceObject);
+		return ntStatus;
 	}
 
 	LoadFunctions();
@@ -132,6 +135,12 @@ VOID DriverUnload(_In_ struct _DRIVER_OBJECT *pDriverObject)
 	KdPrint(("DriverUnload\n"));
 }
 
+// 修复 P1-4：METHOD_BUFFERED 下 SystemBuffer 由 I/O 管理器按 max(输入长度, 输出长度) 分配，
+// 仅当调用方确实提供了足够缓冲时才能解引用/写入，否则返回 STATUS_INVALID_PARAMETER。
+// 这两个宏仅在 IOControlDispatch 内使用（依赖局部变量 Status / InputData / OutputData）。
+#define REQUIRE_INPUT(n)  if (!(InputData) || (InputDataLength) < (ULONG)(n)) { Status = STATUS_INVALID_PARAMETER; break; }
+#define CAN_OUTPUT(n)     ((OutputData) && (OutputDataLength) >= (ULONG)(n))
+
 NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 {
 	NTSTATUS Status = STATUS_SUCCESS;
@@ -152,6 +161,7 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 	switch (IoControlCode)
 	{
 	case CTL_INITPARAM: {
+		REQUIRE_INPUT(sizeof(JDRV_INITPARAM));
 		JDRV_INITPARAM* param = (JDRV_INITPARAM*)InputData;
 		isWin7 = param->IsWin7;
 		isWinXP = param->IsWinXP;
@@ -177,6 +187,7 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 		break;
 	}
 	case CTL_INITSELFPROTECT: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 #if JT_ENABLE_LEGACY_SSDT
 		KxShadowSSDTHook();
 #endif
@@ -190,6 +201,7 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 		break;
 	}
 	case CTL_OPEN_PROCESS: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR pid = *(ULONG_PTR*)InputData;
 		PEPROCESS pEProc;
 		Status = PsLookupProcessByProcessId((HANDLE)pid, &pEProc);
@@ -198,9 +210,15 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			HANDLE handle;
 			Status = ObOpenObjectByPointer(pEProc, 0, 0, PROCESS_ALL_ACCESS, *PsProcessType, UserMode, &handle);
 			if (NT_SUCCESS(Status)) {
-				_memcpy(OutputData, &handle, sizeof(handle));
-				Status = STATUS_SUCCESS;
-				Informaiton = OutputDataLength;
+				if (CAN_OUTPUT(sizeof(handle))) {
+					_memcpy(OutputData, &handle, sizeof(handle));
+					Informaiton = sizeof(handle);
+				}
+				else {
+					// 输出缓冲不足时不能把句柄交还用户态，必须关闭避免句柄泄漏
+					ZwClose(handle);
+					Status = STATUS_BUFFER_TOO_SMALL;
+				}
 			}
 			else KdPrint(("ObOpenObjectByPointer err : 0x%08X", Status));
 			ObDereferenceObject(pEProc);
@@ -208,6 +226,7 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 		break;
 	}
 	case CTL_OPEN_THREAD: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR tid = *(ULONG_PTR*)InputData;
 		PETHREAD pEThread;
 		Status = PsLookupThreadByThreadId((HANDLE)tid, &pEThread);
@@ -216,15 +235,21 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			HANDLE handle;
 			Status = ObOpenObjectByPointer(pEThread, 0, 0, THREAD_ALL_ACCESS, *PsThreadType, UserMode, &handle);
 			if (NT_SUCCESS(Status)) {
-				_memcpy(OutputData, &handle, sizeof(handle));
-				Informaiton = OutputDataLength;
-				Status = STATUS_SUCCESS;
+				if (CAN_OUTPUT(sizeof(handle))) {
+					_memcpy(OutputData, &handle, sizeof(handle));
+					Informaiton = sizeof(handle);
+				}
+				else {
+					ZwClose(handle);
+					Status = STATUS_BUFFER_TOO_SMALL;
+				}
 			}
 			ObDereferenceObject(pEThread);
 		}
 		break;
 	}
 	case CTL_KILL_PROCESS: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR pid = *(ULONG_PTR*)InputData;
 		PEPROCESS pEProcess;
 		KdPrint(("CTL_KILL_PROCESS : %d\n", pid));
@@ -241,17 +266,22 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 				Status = KillProcess(pEProcess);
 			ObDereferenceObject(pEProcess);
 		}
-		Status = STATUS_SUCCESS;
-		_memcpy(OutputData, &Status, sizeof(Status));
-		Informaiton = OutputDataLength;
+		// 修复 P1-2：不再无条件覆写为 STATUS_SUCCESS，回写真实结果供用户层判定；
+		// 修复 P1-4：仅在输出缓冲足够时写入，Information 记录实际写入字节数。
+		if (CAN_OUTPUT(sizeof(Status))) {
+			_memcpy(OutputData, &Status, sizeof(Status));
+			Informaiton = sizeof(Status);
+		}
 		break;
 	}
 	case CTL_KILL_PROCESS_SPARE_NO_EFFORT: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR pid = *(ULONG_PTR*)InputData;
 		Status = ZeroKill(pid);
 		break;
 	}
 	case CTL_KILL_THREAD: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR tid = *(ULONG_PTR*)InputData;
 		if (PspTerminateThreadByPointer) {
 			PETHREAD pEThread;
@@ -266,29 +296,39 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 		break;
 	}
 	case CTL_SUSPEND_PROCESS: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR pid = *(ULONG_PTR*)InputData;
 		PEPROCESS pEProc;
 		Status = PsLookupProcessByProcessId((HANDLE)pid, &pEProc);
 		if (NT_SUCCESS(Status))
 		{
-			Status = _PsSuspendProcess(pEProc);
+			// 修复 P1-3：MmGetSystemRoutineAddress 可能返回 NULL，判空后再调用
+			if (_PsSuspendProcess) Status = _PsSuspendProcess(pEProc);
+			else Status = STATUS_NOT_SUPPORTED;
 			ObDereferenceObject(pEProc);
 		}
-		_memcpy(OutputData, &Status, sizeof(Status));
-		Informaiton = OutputDataLength;
+		if (CAN_OUTPUT(sizeof(Status))) {
+			_memcpy(OutputData, &Status, sizeof(Status));
+			Informaiton = sizeof(Status);
+		}
 		break;
 	}
 	case CTL_RESUME_PROCESS: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR pid = *(ULONG_PTR*)InputData;
 		PEPROCESS pEProc;
 		Status = PsLookupProcessByProcessId((HANDLE)pid, &pEProc);
 		if (NT_SUCCESS(Status))
 		{
-			Status = _PsResumeProcess(pEProc);
+			// 修复 P1-3：同上
+			if (_PsResumeProcess) Status = _PsResumeProcess(pEProc);
+			else Status = STATUS_NOT_SUPPORTED;
 			ObDereferenceObject(pEProc);
 		}
-		_memcpy(OutputData, &Status, sizeof(Status));
-		Informaiton = OutputDataLength;
+		if (CAN_OUTPUT(sizeof(Status))) {
+			_memcpy(OutputData, &Status, sizeof(Status));
+			Informaiton = sizeof(Status);
+		}
 		break;
 	}
 	case CTL_SHUTDOWN: {
@@ -305,30 +345,32 @@ NTSTATUS IOControlDispatch(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 	}
 	case CTL_HIDE_FROM_TOOLHELP: {
 		// Input: HANDLE pid
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR pid = *(ULONG_PTR*)InputData;
 		PEPROCESS pEproc = NULL;
-		status = PsLookupProcessByProcessId((HANDLE)pid, &pEproc);
-		if (!NT_SUCCESS(status)) {
-			status = STATUS_INVALID_PARAMETER;
+		Status = PsLookupProcessByProcessId((HANDLE)pid, &pEproc);
+		if (!NT_SUCCESS(Status)) {
+			Status = STATUS_INVALID_PARAMETER;
 			break;
 		}
 		// 顺便尝试偏移探测
 		if (!gActiveProcessLinksOffsetKnown) {
 			KxFindActiveProcessLinksOffset();
 		}
-		status = KxHideProcessFromToolhelp(pEproc);
+		Status = KxHideProcessFromToolhelp(pEproc);
 		ObDereferenceObject(pEproc);
 		break;
 	}
 	case CTL_UNHIDE_FROM_TOOLHELP: {
+		REQUIRE_INPUT(sizeof(ULONG_PTR));
 		ULONG_PTR pid = *(ULONG_PTR*)InputData;
 		PEPROCESS pEproc = NULL;
-		status = PsLookupProcessByProcessId((HANDLE)pid, &pEproc);
-		if (!NT_SUCCESS(status)) {
-			status = STATUS_INVALID_PARAMETER;
+		Status = PsLookupProcessByProcessId((HANDLE)pid, &pEproc);
+		if (!NT_SUCCESS(Status)) {
+			Status = STATUS_INVALID_PARAMETER;
 			break;
 		}
-		status = KxUnhideProcessFromToolhelp(pEproc);
+		Status = KxUnhideProcessFromToolhelp(pEproc);
 		ObDereferenceObject(pEproc);
 		break;
 	}
@@ -430,39 +472,54 @@ VOID LoadUnExpFunctions()
 NTSTATUS ZeroKill(ULONG_PTR PID)   //X32  X64
 {
 	NTSTATUS ntStatus = STATUS_SUCCESS;
-	int i = 0;
-	PVOID handle;
-	PEPROCESS Eprocess;
+	ULONG_PTR i = 0;
+	HANDLE handle = NULL;
+	PEPROCESS Eprocess = NULL;
+	PKAPC_STATE pKs = NULL;
+
 	ntStatus = PsLookupProcessByProcessId((HANDLE)PID, &Eprocess);
-	if (NT_SUCCESS(ntStatus))
+	if (!NT_SUCCESS(ntStatus))
+		return ntStatus;
+
+	// 修复 P0-4：KeStackAttachProcess 会写入完整 KAPC_STATE 结构，
+	// 原代码只分配 sizeof(PKAPC_STATE)（指针大小，4/8 字节），属内核池越界写，可直接 BSOD。
+	// 改为按结构体大小分配，并处理分配失败。
+	pKs = (PKAPC_STATE)ExAllocatePool(NonPagedPool, sizeof(KAPC_STATE));
+	if (pKs == NULL) {
+		ObDereferenceObject(Eprocess);
+		return STATUS_INSUFFICIENT_RESOURCES;
+	}
+
+	KeStackAttachProcess(Eprocess, pKs);//Attach进程虚拟空间
+	for (i = 0; i <= 0x7fffffff; i += 0x1000)
 	{
-		PKAPC_STATE pKs = (PKAPC_STATE)ExAllocatePool(NonPagedPool, sizeof(PKAPC_STATE));
-		KeStackAttachProcess(Eprocess, pKs);//Attach进程虚拟空间
-		for (i = 0; i <= 0x7fffffff; i += 0x1000)
-		{
-			//__try {
-				if (MmIsAddressValid((PVOID)i))
-				{
-					ProbeForWrite((PVOID)i, 0x1000, sizeof(ULONG));
-					memset((PVOID)i, 0xcc, 0x1000);
-				}
-				else {
-					if (i > 0x1000000)  //填这么多足够破坏进程数据了  
-						break;
-				}
-			/*}
-			__except (1) {
-				KdPrint(("---错误!---"));
-			}*/
+		__try {
+			if (MmIsAddressValid((PVOID)i))
+			{
+				ProbeForWrite((PVOID)i, 0x1000, sizeof(ULONG));
+				memset((PVOID)i, 0xcc, 0x1000);
+			}
+			else {
+				if (i > 0x1000000)  //填这么多足够破坏进程数据了  
+					break;
+			}
 		}
-		KeUnstackDetachProcess(pKs); 
-		ntStatus = ObOpenObjectByPointer((PVOID)Eprocess, 0, NULL, 0, NULL, KernelMode, &handle);
-		if (ntStatus != STATUS_SUCCESS)
-			return ntStatus;
+		__except (1) {
+			KdPrint(("---错误!---"));
+		}
+	}
+	KeUnstackDetachProcess(pKs);
+	// 修复 P0-4：配套释放 APC_STATE 非分页池内存
+	ExFreePool(pKs);
+	pKs = NULL;
+
+	ntStatus = ObOpenObjectByPointer((PVOID)Eprocess, 0, NULL, 0, NULL, KernelMode, &handle);
+	if (NT_SUCCESS(ntStatus)) {
 		ZwTerminateProcess((HANDLE)handle, STATUS_SUCCESS);
 		ZwClose((HANDLE)handle);
-		return STATUS_SUCCESS;
 	}
+	// PsLookupProcessByProcessId 返回的进程对象引用必须释放（原实现所有路径均遗漏）
+	ObDereferenceObject(Eprocess);
 	return ntStatus;
 }
 NTSTATUS KillProcess(PEPROCESS pEProcess)

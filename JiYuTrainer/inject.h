@@ -1,5 +1,7 @@
 ﻿// inject.h - 跨进程 DLL 注入 + 远程调用 (MythwareHacker 移植, 简化版)
-// 只支持同架构 (32→32 或 64→64). JiYuTrainer 32-bit → StudentMain.exe 32-bit 完全覆盖
+// 同架构 (32→32 / 64→64) 走 CreateRemoteThread 直接调用；
+// 跨架构 (32 位主程序 → 64 位目标) 委托同目录 JyuInject64.exe（见 tools/JyuInject64）。
+// JiYuTrainer 32-bit → StudentMain.exe 32-bit 仍是主路径；64 位目标为降级路径。
 #pragma once
 #include <windows.h>
 #include <string>

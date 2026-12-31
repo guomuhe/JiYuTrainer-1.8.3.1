@@ -8,6 +8,9 @@ file(GLOB CURL_C_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/curl/vtls/*.c"
 )
 
+# 第三方 curl 源码关闭全部警告
+set_source_files_properties(${CURL_C_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+
 # JiYuTrainerUpdater 自身源文件
 set(UPDATER_SELF_SOURCES
     JiYuTrainerUpdater.cpp

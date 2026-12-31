@@ -49,6 +49,18 @@ DWORD FindProcessByName(const wchar_t* name);
 bool KillProcessById(DWORD pid, bool force = true);
 bool KillAllWithName(const wchar_t* name, bool force = true);
 
+// ── 多版本兼容：极域进程识别 ────────────────────────
+// 判定进程名是否属于极域学生端（覆盖新旧版多种命名，大小写不敏感）。
+// 新版极域可能将主进程改名为 StudentMain64.exe / StudentM.exe 或
+// 带后缀的变体（如 StudentMain_2024.exe），统一在此判定，避免散落硬编码。
+bool IsMythwareProcessName(const wchar_t* name);
+// 枚举进程查找极域主进程 PID：优先精确名单命中，其次前缀通配命中。
+// 找不到返回 0。替代散落各处的 FindProcessByName(L"StudentMain.exe")。
+DWORD FindMythwarePidAny();
+// 极域主进程/守护进程的已知名单（供逐个尝试，如 NTSD 按名杀）
+// 返回名单第 index 项，越界返回 nullptr
+const wchar_t* MythwareProcessNameAt(int index);
+
 // ── 进程白名单（防止误杀系统关键进程） ───────────────
 bool IsProtectedProcessName(const wchar_t* name);
 
@@ -59,8 +71,13 @@ bool SetTeacherCommBlock(bool enable);
 // ── 能力自检 / 诊断包 ───────────────────────────────
 // 探测管理员、驱动、服务、位数、注入依赖等，返回可读报告
 std::wstring BuildCapabilityReport();
-// 把能力报告写到 %TEMP%\JiYuTrainer-selfcheck.txt，返回路径
-bool WriteSelfCheckReport(std::wstring* outPath);
+// 极域版本指纹采集：进程(含文件版本/端口)/窗口/服务/注册表全量特征。
+// 用于在新版本极域机器上收集适配数据——回传该节即可做针对性兼容。
+std::wstring BuildMythwareFingerprintReport();
+// 逐项功能校验（非破坏性）：注入原语/Hook/防屏录/UDP/权限等，返回可读报告
+std::wstring BuildFunctionCheckReport();
+// 把能力报告写到 %TEMP%\JiYuTrainer-selfcheck.txt，返回路径（extra 为附加段落）
+bool WriteSelfCheckReport(std::wstring* outPath, const std::wstring& extra = std::wstring());
 // 导出诊断包（报告 + 日志 + 注册表备份 + 服务状态）到独立目录，返回目录路径
 bool ExportDiagnosticBundle(std::wstring& outDirPath);
 

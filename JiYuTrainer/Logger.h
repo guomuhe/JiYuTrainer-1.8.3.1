@@ -24,6 +24,8 @@ typedef void(*LogCallBack)(const wchar_t *str, LogLevel level, LPARAM lparam);
 class Logger
 {
 public:
+	// 多态基类必须虚析构：currentLogger 是基类指针指向 LoggerInternal
+	virtual ~Logger() {}
 
 	virtual void Log(const wchar_t * str, ...) {}
 	virtual void LogWarn(const wchar_t * str, ...) {}

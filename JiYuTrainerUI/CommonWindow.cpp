@@ -6,8 +6,35 @@
 #include "../JiYuTrainer/NetUtils.h"
 #include "../JiYuTrainer/StringSplit.h"
 #include <regex>
+#include <unordered_map>
+#include <mutex>
 
 extern int screenWidth, screenHeight;
+
+// 修复 P2-6：不再用 GWLP_USERDATA 传递 this（Sciter 重入下 userdata 会被窗口句柄值覆盖，
+// 导致把 HWND 数值当作对象指针解引用 → 与 MainWindow 11/30 崩溃同一根因）。
+// CommonWindow 允许多个实例并存，故用「HWND → 实例」映射表而非 MainWindow 的单实例 s_active。
+namespace {
+	std::mutex g_instanceLock;
+	std::unordered_map<HWND, CommonWindow*> g_instances;
+
+	void RegisterInstance(HWND hwnd, CommonWindow* wnd) {
+		if (!hwnd || !wnd) return;
+		std::lock_guard<std::mutex> lk(g_instanceLock);
+		g_instances[hwnd] = wnd;
+	}
+	void UnregisterInstance(HWND hwnd) {
+		if (!hwnd) return;
+		std::lock_guard<std::mutex> lk(g_instanceLock);
+		g_instances.erase(hwnd);
+	}
+	CommonWindow* LookupInstance(HWND hwnd) {
+		if (!hwnd) return nullptr;
+		std::lock_guard<std::mutex> lk(g_instanceLock);
+		auto it = g_instances.find(hwnd);
+		return it == g_instances.end() ? nullptr : it->second;
+	}
+}
 
 CommonWindow::CommonWindow(HWND parentHWnd, int w, int h, LPCWSTR c, LPCWSTR title, int htmlResId)
 {
@@ -21,6 +48,9 @@ CommonWindow::CommonWindow(HWND parentHWnd, int w, int h, LPCWSTR c, LPCWSTR tit
 		WS_OVERLAPPEDWINDOW ^ (WS_MAXIMIZEBOX), CW_USEDEFAULT, CW_USEDEFAULT, 
 		w, h, parentHWnd, nullptr, currentApp->GetInstance(), this);
 	if (!_hWnd) return;
+
+	// 注册实例映射：窗口销毁完成前仍会有消息到达，必须从映射表取回有效 self
+	RegisterInstance(_hWnd, this);
 
 	// ★ 自动继承 owner 的置顶状态
 	if (parentHWnd) {
@@ -38,6 +68,7 @@ CommonWindow::CommonWindow(HWND parentHWnd, int w, int h, LPCWSTR c, LPCWSTR tit
 }
 CommonWindow::~CommonWindow()
 {
+	UnregisterInstance(_hWnd);
 	fuck();
 	_hWnd = nullptr;
 }
@@ -83,7 +114,7 @@ void CommonWindow::Hide()
 
 CommonWindow* CommonWindow::ptr(HWND hwnd)
 {
-	return reinterpret_cast<CommonWindow*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
+	return LookupInstance(hwnd);
 }
 bool CommonWindow::initClass()
 {
@@ -135,7 +166,8 @@ LRESULT CommonWindow::wndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPa
 		return 0;
 	}
 	case WM_DESTROY: {
-		_this->destroy();
+		// 修复 P2-6：销毁完成前仍可能有重入消息；self 已从映射表移除时不再解引用
+		if (_this) _this->destroy();
 		break;
 	}
 	case WM_QUERYENDSESSION: {
@@ -176,7 +208,9 @@ bool CommonWindow::init()
 	return result;
 }
 void CommonWindow::destroy() {
-	SetWindowLong(_hWnd, GWL_USERDATA, 0);
+	// 修复 P2-6：统一使用 SetWindowLongPtr，并同步移出实例映射表
+	SetWindowLongPtr(_hWnd, GWLP_USERDATA, 0);
+	UnregisterInstance(_hWnd);
 	PostMessage(_parentHWnd, WM_MY_WND_CLOSE, (WPARAM)this, 0);
 }
 

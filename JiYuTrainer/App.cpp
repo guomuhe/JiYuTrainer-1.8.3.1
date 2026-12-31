@@ -49,8 +49,13 @@ static void DebugLog(const wchar_t* msg) {
 -bugreport -bugfile [bugFilePath]\n\
 -selfcheck    运行能力与功能自检，报告写入 %%TEMP%%\n\
 -break\n\
--crash-test\n\
+-crash-test   触发崩溃测试（仅调试构建有效）\n\
 -force-md5-check\n\
+\n\
+UDP 指令口（默认关闭，F-08）：\n\
+sniff [秒] / replay <IP[:端口]> [n] / flood [n] [前缀]\n\
+        需 JiYuTrainer.ini [JTSettings] AllowUdpCommand=TRUE；\n\
+        replay/flood 另需交互输入 YES 确认，flood 还需 AllowUdpFlood=TRUE\n\
 \n\
 程序内部命令：\n\
 -f [sourceFilePath]\n\
@@ -173,7 +178,9 @@ int JTAppInternal::CheckAndInstall()
 			appLogger->LogError2(L"无法更新原源 exe ：%s (%d) %s", PRINT_LAST_ERROR_STR, fullSourceInstallerPath.c_str());
 		if (CopyFile(fullPath.c_str(), mainExePath.c_str(), TRUE)) {
 			//启动已更新完成的主程序，并删除本体
-			SysHlp::RunApplicationPriviledge(mainExePath.c_str(), FormatString(L"-rc %s", 300, fullPath.c_str()).c_str());
+			// 修复 P0-1：FormatString 为可变参数函数，多余实参 300 会被 %s 当作指针解引用而崩溃；
+			// 同时用引号包裹路径，兼容含空格的安装目录（CommandLineToArgvW 会正确拆分为 -rc 与路径两个参数）。
+			SysHlp::RunApplicationPriviledge(mainExePath.c_str(), FormatString(L"-rc \"%s\"", fullPath.c_str()).c_str());
 			return 0;
 		}
 		else {
@@ -470,11 +477,43 @@ bool JTAppInternal::RunArgeementDialog()
 	return false;
 }
 
+// 修复 P1-8（F-08）：UDP 指令重放/群发的交互式二次确认。
+// 要求 stdin 是真实控制台（拒绝管道/重定向，避免脚本在无提示的情况下触发），
+// 且必须由操作者显式输入 YES。
+static bool ConfirmUdpCommand(LPCWSTR action)
+{
+	HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+	DWORD mode = 0;
+	if (!GetConsoleMode(hIn, &mode)) {
+		wprintf_s(L"[拒绝] %ls 需要在交互式控制台中二次确认（管道/重定向输入不予接受）。\n", action);
+		return false;
+	}
+	wprintf_s(L"[确认] 即将执行：%ls\n", action);
+	wprintf_s(L"       极域协议无认证，该操作会向目标复制教师指令，可能影响其他机器。\n");
+	wprintf_s(L"       请输入 YES 继续（其他任意输入取消）：");
+	fflush(stdout);
+	wchar_t line[32] = { 0 };
+	if (!fgetws(line, 32, stdin)) return false;
+	wchar_t* p = line;
+	while (*p == L' ' || *p == L'\t') ++p;
+	wchar_t* e = p + wcslen(p);
+	while (e > p && (e[-1] == L'\r' || e[-1] == L'\n' || e[-1] == L' ' || e[-1] == L'\t')) --e;
+	*e = L'\0';
+	if (e - p != 3) return false;
+	return (p[0] == L'Y' || p[0] == L'y') &&
+		(p[1] == L'E' || p[1] == L'e') &&
+		(p[2] == L'S' || p[2] == L's');
+}
+
 int JTAppInternal::RunInternal()
 {
 	setlocale(LC_ALL, "chs");
 
 	MLoadNt();
+
+	// 修复 P0-2：appLogger 必须在任何 LogError2 调用前初始化，
+	// 否则系统版本不支持分支会解引用空指针（appLogger 默认 nullptr）。
+	InitLogger();
 
 	if (SysHlp::GetSystemVersion() == SystemVersionNotSupport) {
 		appLogger->LogError2(L"系统版本不支持本软件的运行");
@@ -482,7 +521,6 @@ int JTAppInternal::RunInternal()
 	}
 
 	InitPrivileges();
-	InitLogger();
 	InitPath();
 
 	//指定日志为文件模式
@@ -542,6 +580,16 @@ int JTAppInternal::RunInternal()
 			freopen("CONOUT$", "w", stderr);
 			freopen("CONIN$", "r", stdin);
 		}
+		// 修复 P1-8：落实 docs/redundancy-plan.md F-08「UDP 远程指令默认关闭」。
+		// 三个入口统一受 AllowUdpCommand 配置守卫；flood 另需 AllowUdpFlood 显式开启。
+		const bool allowUdpCommand = appSetting && appSetting->GetSettingBool(L"AllowUdpCommand", false);
+		const bool allowUdpFlood = appSetting && appSetting->GetSettingBool(L"AllowUdpFlood", false);
+		if (!allowUdpCommand) {
+			wprintf_s(L"[拒绝] UDP 指令口功能默认关闭（F-08）。\n");
+			wprintf_s(L"       需在 JiYuTrainer.ini 的 [JTSettings] 中显式设置 AllowUdpCommand=TRUE 后使用。\n");
+			wprintf_s(L"       flood 群发还需单独设置 AllowUdpFlood=TRUE 并通过交互确认。\n");
+			return 1;
+		}
 		// 参数定位：取命令词（sniff/replay/flood）的索引
 		int keyIdx = -1;
 		for (int i = 1; i < appArgCount; i++) {
@@ -585,6 +633,11 @@ int JTAppInternal::RunInternal()
 			return 0;
 		}
 		if (appFloodMode) {
+			// P1-8：网段群发影响面最大，必须单独显式开启 + 二次确认。
+			if (!allowUdpFlood) {
+				wprintf_s(L"[拒绝] flood 群发默认关闭，需设置 [JTSettings] AllowUdpFlood=TRUE。\n");
+				return 1;
+			}
 			int packIdx = -1;	// -1 = 最近一包
 			int prefixLen = 24;
 			if (keyIdx >= 0 && keyIdx + 1 < appArgCount) {
@@ -605,6 +658,10 @@ int JTAppInternal::RunInternal()
 			wprintf_s(L"[群发] 将第 %d 包 [%ls]（len=%zu）发往本机 /%d 网段（广播+逐IP）…\n",
 				packIdx + 1, p.type.c_str(), p.payload.size(), prefixLen);
 			wprintf_s(L"[群发] ⚠ 该操作将对网段内所有机器的极域指令口复制教师指令。\n");
+			if (!ConfirmUdpCommand(L"向本机网段广播 + 逐 IP 群发极域教师指令")) {
+				wprintf_s(L"[群发] 已取消\n");
+				return 1;
+			}
 			std::wstring report;
 			int sent = udp_sniffer::Sniffer::FloodSubnet(p.payload, 4705, prefixLen, &report);
 			wprintf_s(L"[群发] %ls\n", report.c_str());
@@ -641,6 +698,13 @@ int JTAppInternal::RunInternal()
 		auto& p = packs[packIdx];
 		wprintf_s(L"[重放] 将第 %d 包 [%ls]（len=%zu）复制发送到 %ls:%u …\n",
 			packIdx + 1, p.type.c_str(), p.payload.size(), dstIp.c_str(), dstPort);
+		WCHAR confirmAction[256] = { 0 };
+		swprintf_s(confirmAction, L"将捕获的第 %d 包复制重放到 %ls:%u",
+			packIdx + 1, dstIp.c_str(), dstPort);
+		if (!ConfirmUdpCommand(confirmAction)) {
+			wprintf_s(L"[重放] 已取消\n");
+			return 1;
+		}
 		std::wstring err;
 		if (udp_sniffer::Sniffer::SendPayload(p.payload, dstIp, dstPort, &err)) {
 			wprintf_s(L"[重放] 发送成功（极域协议无认证，目标将按教师指令处理）\n");
@@ -781,8 +845,15 @@ LPVOID JTAppInternal::RunOperation(AppOperation op)
 	case AppOperationKShutdown: KFShutdown();  break;
 	case AppOperationForceLoadDriver: XLoadDriver(); break;
 	case AppOperation3: {
+		// 修复 P0-5：原实现硬编码非法地址写入（0x065e413f），发布构建中
+		// UI 的 "crash" 命令与 -crash-test 命令行均可到达，属确定性崩溃。
+		// 仅调试构建保留崩溃测试能力；发布构建记录日志后安全返回。
+#if _DEBUG
 		char*voidp = (char*)0x65e413f;
 		*voidp = '\0';
+#else
+		currentLogger->Log(L"AppOperation3：故意崩溃测试已在发布构建中禁用");
+#endif
 		break;
 	}
 	default:

@@ -122,6 +122,25 @@ EXPORT_CFUNC(void) ForceExit() { currentApp->Exit(0); }
 
 int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nCmdShow)
 {
+	// === 自检模式跳过 UAC/UIAccess 重启链 ===
+	// 自检要求在任何权限下都能直接出报告，不能触发 UAC 弹窗后退出。
+	// 兼容 -selfcheck / /selfcheck / selfcheck 三种写法。
+	{
+		int argc = 0;
+		LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+		if (argv) {
+			for (int i = 1; i < argc; i++) {
+				if (wcscmp(argv[i], L"-selfcheck") == 0 ||
+				    wcscmp(argv[i], L"/selfcheck") == 0 ||
+				    wcscmp(argv[i], L"selfcheck") == 0) {
+					SetEnvironmentVariableW(L"JT_NO_UIACCESS", L"1");
+					break;
+				}
+			}
+			LocalFree(argv);
+		}
+	}
+
 	// === UIAccess 置顶：提权 + 拿 UIAccess 令牌重启 ===
 	if (UIAccess::Prepare()) return 0;
 

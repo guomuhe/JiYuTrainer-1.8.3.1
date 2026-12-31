@@ -176,8 +176,10 @@ std::string *StringHlp::FormatStringPtrA(const char *_Format, ...)
 #undef FreeStringPtr
 void StringHlp::FreeStringPtr(void *ptr)
 {
+	// 所有调用方传入的都是 AnsiToUnicode/Utf8ToUnicode 返回的 new wchar_t[]，
+	// 必须按数组释放；直接 delete void* 是未定义行为
 	if (ptr)
-		delete ptr;
+		delete[] (wchar_t*)ptr;
 }
 
 char* StringHlp::UnicodeToAnsi(const wchar_t* szStr)

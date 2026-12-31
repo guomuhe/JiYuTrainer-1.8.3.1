@@ -127,6 +127,9 @@ private:
 	bool appCmdHelpMode = false;
 	bool appKillStMode = false;
 	bool appSelfCheckMode = false;
+	bool appSniffMode = false;		// sniff [秒]：旁路嗅探极域指令口 UDP 4704/4705
+	bool appReplayMode = false;		// replay <目标IP[:端口]> [包序号]：把捕获的指令包复制重放到 UDP
+	bool appFloodMode = false;		// flood [包序号] [前缀长度]：向本机网段广播+逐IP群发捕获指令
 
 	int appShowCmd = 0;
 	std::wstring updaterPath;

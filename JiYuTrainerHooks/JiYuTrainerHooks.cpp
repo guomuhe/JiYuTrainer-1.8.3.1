@@ -1046,51 +1046,51 @@ void VInstallHooks(InjectionMode mode) {
 
 		VOutPutStatus(L"[D] Install hook in mode InjectionModeHook");
 
-		hk1 = Mhook_SetHook((PVOID*)&raSetWindowPos, hkSetWindowPos);
-		hk2 = Mhook_SetHook((PVOID*)&raMoveWindow, hkMoveWindow);
-		hk3 = Mhook_SetHook((PVOID*)&raSetForegroundWindow, hkSetForegroundWindow);
-		hk4 = Mhook_SetHook((PVOID*)&faBringWindowToTop, hkBringWindowToTop);
-		hk5 = Mhook_SetHook((PVOID*)&raDeviceIoControl, hkDeviceIoControl);
-		hk6 = Mhook_SetHook((PVOID*)&faCreateFileA, hkCreateFileA);
-		hk7 = Mhook_SetHook((PVOID*)&faCreateFileW, hkCreateFileW);
-		hk8 = Mhook_SetHook((PVOID*)&faSetWindowsHookExA, hkSetWindowsHookExA);
-		hk9 = Mhook_SetHook((PVOID*)&faDeferWindowPos, hkDeferWindowPos);
-		hk10 = Mhook_SetHook((PVOID*)&faSendInput, hkSendInput);
-		hk11 = Mhook_SetHook((PVOID*)&famouse_event, hkmouse_event);
+		hk1 = Mhook_SetHook((PVOID*)&raSetWindowPos, (PVOID)hkSetWindowPos);
+		hk2 = Mhook_SetHook((PVOID*)&raMoveWindow, (PVOID)hkMoveWindow);
+		hk3 = Mhook_SetHook((PVOID*)&raSetForegroundWindow, (PVOID)hkSetForegroundWindow);
+		hk4 = Mhook_SetHook((PVOID*)&faBringWindowToTop, (PVOID)hkBringWindowToTop);
+		hk5 = Mhook_SetHook((PVOID*)&raDeviceIoControl, (PVOID)hkDeviceIoControl);
+		hk6 = Mhook_SetHook((PVOID*)&faCreateFileA, (PVOID)hkCreateFileA);
+		hk7 = Mhook_SetHook((PVOID*)&faCreateFileW, (PVOID)hkCreateFileW);
+		hk8 = Mhook_SetHook((PVOID*)&faSetWindowsHookExA, (PVOID)hkSetWindowsHookExA);
+		hk9 = Mhook_SetHook((PVOID*)&faDeferWindowPos, (PVOID)hkDeferWindowPos);
+		hk10 = Mhook_SetHook((PVOID*)&faSendInput, (PVOID)hkSendInput);
+		hk11 = Mhook_SetHook((PVOID*)&famouse_event, (PVOID)hkmouse_event);
 
 
-		hk16 = Mhook_SetHook((PVOID*)&faSetWindowLongA, hkSetWindowLongA);
-		hk17 = Mhook_SetHook((PVOID*)&faSetWindowLongW, hkSetWindowLongW);
-		hk18 = Mhook_SetHook((PVOID*)&faShowWindow, hkShowWindow);
-		hk19 = Mhook_SetHook((PVOID*)&faExitWindowsEx, hkExitWindowsEx);
+		hk16 = Mhook_SetHook((PVOID*)&faSetWindowLongA, (PVOID)hkSetWindowLongA);
+		hk17 = Mhook_SetHook((PVOID*)&faSetWindowLongW, (PVOID)hkSetWindowLongW);
+		hk18 = Mhook_SetHook((PVOID*)&faShowWindow, (PVOID)hkShowWindow);
+		hk19 = Mhook_SetHook((PVOID*)&faExitWindowsEx, (PVOID)hkExitWindowsEx);
 
 
-		hk22 = Mhook_SetHook((PVOID*)&faCreateProcessW, hkCreateProcessW);
+		hk22 = Mhook_SetHook((PVOID*)&faCreateProcessW, (PVOID)hkCreateProcessW);
 
-		if (faDwmEnableComposition) hk23 = Mhook_SetHook((PVOID*)&faDwmEnableComposition, hkDwmEnableComposition);
+		if (faDwmEnableComposition) hk23 = Mhook_SetHook((PVOID*)&faDwmEnableComposition, (PVOID)hkDwmEnableComposition);
 
-		hk24 = Mhook_SetHook((PVOID*)&faWinExec, hkWinExec);
-		hk25 = Mhook_SetHook((PVOID*)&faCallNextHookEx, hkCallNextHookEx);
-		hk26 = Mhook_SetHook((PVOID*)&faGetWindowDC, hkGetWindowDC);
-		hk27 = Mhook_SetHook((PVOID*)&faGetDesktopWindow, hkGetDesktopWindow);
+		hk24 = Mhook_SetHook((PVOID*)&faWinExec, (PVOID)hkWinExec);
+		hk25 = Mhook_SetHook((PVOID*)&faCallNextHookEx, (PVOID)hkCallNextHookEx);
+		hk26 = Mhook_SetHook((PVOID*)&faGetWindowDC, (PVOID)hkGetWindowDC);
+		hk27 = Mhook_SetHook((PVOID*)&faGetDesktopWindow, (PVOID)hkGetDesktopWindow);
 
-		if (faEncodeToJPEGBuffer) hk28 = Mhook_SetHook((PVOID*)&faEncodeToJPEGBuffer, hkEncodeToJPEGBuffer);
-		hk29 = Mhook_SetHook((PVOID*)&faUnhookWindowsHookEx, hkUnhookWindowsHookEx);
+		if (faEncodeToJPEGBuffer) hk28 = Mhook_SetHook((PVOID*)&faEncodeToJPEGBuffer, (PVOID)hkEncodeToJPEGBuffer);
+		hk29 = Mhook_SetHook((PVOID*)&faUnhookWindowsHookEx, (PVOID)hkUnhookWindowsHookEx);
 
-		hk30 = Mhook_SetHook((PVOID*)&faCreateProcessA, hkCreateProcessA);
-		hk31 = Mhook_SetHook((PVOID*)&faGetForegroundWindow, hkGetForegroundWindow);
+		hk30 = Mhook_SetHook((PVOID*)&faCreateProcessA, (PVOID)hkCreateProcessA);
+		hk31 = Mhook_SetHook((PVOID*)&faGetForegroundWindow, (PVOID)hkGetForegroundWindow);
 
-		hk33 = Mhook_SetHook((PVOID*)&faCreateDCW, hkCreateDCW);
-		hk34 = Mhook_SetHook((PVOID*)&faEnableMenuItem, hkEnableMenuItem);
+		hk33 = Mhook_SetHook((PVOID*)&faCreateDCW, (PVOID)hkCreateDCW);
+		hk34 = Mhook_SetHook((PVOID*)&faEnableMenuItem, (PVOID)hkEnableMenuItem);
 
-		hk35 = Mhook_SetHook((PVOID*)&faSetClassLongA, hkSetClassLongA);
-		hk36 = Mhook_SetHook((PVOID*)&faSetClassLongW, hkSetClassLongW);
+		hk35 = Mhook_SetHook((PVOID*)&faSetClassLongA, (PVOID)hkSetClassLongA);
+		hk36 = Mhook_SetHook((PVOID*)&faSetClassLongW, (PVOID)hkSetClassLongW);
 
-		hk37 = Mhook_SetHook((PVOID*)&faPostMessageW, hkPostMessageW);
-		hk38 = Mhook_SetHook((PVOID*)&faSendMessageW, hkSendMessageW);
-		hk39 = Mhook_SetHook((PVOID*)&faTerminateProcess, hkTerminateProcess);
+		hk37 = Mhook_SetHook((PVOID*)&faPostMessageW, (PVOID)hkPostMessageW);
+		hk38 = Mhook_SetHook((PVOID*)&faSendMessageW, (PVOID)hkSendMessageW);
+		hk39 = Mhook_SetHook((PVOID*)&faTerminateProcess, (PVOID)hkTerminateProcess);
 
-		if(faFilterConnectCommunicationPort) hk40 = Mhook_SetHook((PVOID*)&faFilterConnectCommunicationPort, hkFilterConnectCommunicationPort);
+		if(faFilterConnectCommunicationPort) hk40 = Mhook_SetHook((PVOID*)&faFilterConnectCommunicationPort, (PVOID)hkFilterConnectCommunicationPort);
 	}
 	if (mode == InjectionModeMaster) {
 
@@ -1098,9 +1098,9 @@ void VInstallHooks(InjectionMode mode) {
 		
 		VOutPutStatus(L"[D] Install hook in mode InjectionModeMaster");
 
-		hk8 = Mhook_SetHook((PVOID*)&faSetWindowsHookExA, hkSetWindowsHookExA);
-		hk19 = Mhook_SetHook((PVOID*)&faExitWindowsEx, hkExitWindowsEx);
-		hk22 = Mhook_SetHook((PVOID*)&faCreateProcessW, hkCreateProcessW);
+		hk8 = Mhook_SetHook((PVOID*)&faSetWindowsHookExA, (PVOID)hkSetWindowsHookExA);
+		hk19 = Mhook_SetHook((PVOID*)&faExitWindowsEx, (PVOID)hkExitWindowsEx);
+		hk22 = Mhook_SetHook((PVOID*)&faCreateProcessW, (PVOID)hkCreateProcessW);
 	}
 }
 void VUnInstallHooks() {

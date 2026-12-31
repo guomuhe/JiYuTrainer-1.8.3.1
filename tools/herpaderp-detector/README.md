@@ -42,6 +42,17 @@ mingw32-make -C build -j4
 
 ## 3. 使用
 
+### 双击运行（推荐）
+
+直接双击 `run_detector.bat`：它会在扫描完成后暂停，窗口不会一闪而过。
+
+> **为什么直接双击 `herpaderp-detector.exe` 会"闪退"？**
+> 检测器是**控制台程序**，没有图形界面。双击时 Windows 打开一个控制台窗口，
+> 程序扫描完成后立即退出，窗口随之关闭——这是正常行为，不是崩溃。
+> 用 `run_detector.bat` 启动即可看到完整输出。
+
+### 命令行运行
+
 ```powershell
 # 扫描全部进程
 .\herpaderp-detector.exe

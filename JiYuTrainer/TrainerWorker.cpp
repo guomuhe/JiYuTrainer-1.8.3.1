@@ -327,19 +327,10 @@ bool TrainerWorkerInternal::KillStAuto()
 // Injector-cap 融合: 根据 AllowMonitor 设置注入 JyuHideHook 防截屏
 // ============================================================
 void TrainerWorkerInternal::ApplyAntiCapture() {
-	// 1. 找到 StudentMain.exe 的 PID
-	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-	if (snap == INVALID_HANDLE_VALUE) return;
-	PROCESSENTRY32W pe = {}; pe.dwSize = sizeof(pe);
-	DWORD targetPid = 0;
-	if (Process32FirstW(snap, &pe)) {
-		do {
-			if (_wcsicmp(pe.szExeFile, L"StudentMain.exe") == 0) { targetPid = pe.th32ProcessID; break; }
-		} while (Process32NextW(snap, &pe));
-	}
-	CloseHandle(snap);
+	// 1. 找到极域主进程 PID（多版本兼容：名单+前缀通配，覆盖改名的新版）
+	DWORD targetPid = mythware_ext::FindMythwarePidAny();
 	if (targetPid == 0) {
-		currentLogger->LogWarn(L"[Injector-cap] 未找到 StudentMain.exe, 跳过防截屏注入");
+		currentLogger->LogWarn(L"[Injector-cap] 未找到极域学生端进程, 跳过防截屏注入");
 		return;
 	}
 
@@ -590,7 +581,14 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 				BOOL ok = TerminateProcess(h, 0);
 				CloseHandle(h);
 				return ok != FALSE; } },
-			{ 2, L"ntsd", [] { return NTDExt::KillProcessNTSD(L"StudentMain.exe"); } },
+			{ 2, L"ntsd", [] {
+				// 多版本兼容：逐个尝试已知名单里的极域主进程名
+				for (int i = 0; ; i++) {
+					const wchar_t* n = mythware_ext::MythwareProcessNameAt(i);
+					if (!n) return false;
+					if (NTDExt::KillProcessNTSD(n)) return true;
+				}
+			} },
 			{ 3, L"驱动强杀", [pid] { return KForceKill(pid, nullptr) == TRUE; } },
 		});
 		if (r.ok) currentLogger->Log(L"[降级链] 杀极域进程 -> %s", r.detail.c_str());
@@ -600,7 +598,14 @@ void* TrainerWorkerInternal::RunOperation(TrainerWorkerOp op)
 	case TrainerWorkerOpTermByNTSD: {
 		// 降级链：L0 ntsd → L1 逐线程终止 → L2 驱动强杀
 		opchain::OpResult r = opchain::RunChain(L"ntsd 杀极域", {
-			{ 0, L"ntsd", [] { return NTDExt::KillProcessNTSD(L"StudentMain.exe"); } },
+			{ 0, L"ntsd", [] {
+				// 多版本兼容：逐个尝试已知名单里的极域主进程名
+				for (int i = 0; ; i++) {
+					const wchar_t* n = mythware_ext::MythwareProcessNameAt(i);
+					if (!n) return false;
+					if (NTDExt::KillProcessNTSD(n)) return true;
+				}
+			} },
 			{ 1, L"逐线程终止", [this] {
 				return _StudentMainPid ? NTDExt::KillProcessByThread(_StudentMainPid) : false; } },
 			{ 2, L"驱动强杀", [this] {
@@ -764,7 +769,7 @@ void TrainerWorkerInternal::ReapplyReverted()
 		size_t sep = _StudentMainPath.find_last_of(L'\\');
 		if (sep != std::wstring::npos) dir = _StudentMainPath.substr(0, sep);
 	}
-	if (pid <= 4) pid = FindProcIdByExeName(L"StudentMain.exe");
+	if (pid <= 4) pid = mythware_ext::FindMythwarePidAny();		// 多版本兼容
 	if (pid > 4 && dir.empty()) dir = ProcImageDir(pid);
 
 	// 1) 远程关机保护：此前应用过（存在 Shutdown_back.exe）且 Shutdown.exe 被还原时重申
@@ -876,7 +881,8 @@ bool TrainerWorkerInternal::FindProcess(LPCWSTR processName, DWORD * outPid)
 bool TrainerWorkerInternal::KillProcess(DWORD pid, bool force)
 {
 	HANDLE hProcess;
-	NTSTATUS status = MOpenProcessNt(_StudentMainPid, &hProcess);
+	// 修复 P1-1：使用传入的 pid，而非全局 _StudentMainPid（否则会误杀/误查错误进程）
+	NTSTATUS status = MOpenProcessNt(pid, &hProcess);
 	if (!NT_SUCCESS(status)) {
 		if (status == STATUS_INVALID_CID || status == STATUS_INVALID_HANDLE) {
 			currentLogger->LogError2(L"找不到进程 [%d] ", pid);
@@ -913,7 +919,8 @@ bool TrainerWorkerInternal::KillProcess(DWORD pid, bool force)
 FORCEKILL:
 	if (XDriverLoaded())
 	{
-		if (KForceKill(_StudentMainPid, &status)) {
+		// 修复 P1-1：强杀同样使用形参 pid
+		if (KForceKill(pid, &status)) {
 			currentLogger->Log(L"进程 [%d] 强制结束成功", pid);
 			CloseHandle(hProcess);
 			return true;
@@ -960,15 +967,15 @@ READ_EX:
 	if (lastError == ERROR_SUCCESS) {
 
 		DWORD dwType = REG_BINARY;
-		BYTE Data[120];
+		BYTE DataKnock1[120];
 		DWORD cbData = 120;
-		lastError = RegQueryValueEx(hKey, L"Knock1", 0, &dwType, (LPBYTE)Data, &cbData);
+		lastError = RegQueryValueEx(hKey, L"Knock1", 0, &dwType, (LPBYTE)DataKnock1, &cbData);
 		if (lastError == ERROR_SUCCESS) {
 
 			RegCloseKey(hKey);
 
 			WCHAR ss[34] = { 0 };
-			if (UnDecryptJiyuKnock(Data, cbData, ss)) {
+			if (UnDecryptJiyuKnock(DataKnock1, cbData, ss)) {
 				_TopDomainPassword = ss;
 				return true;
 			}
@@ -983,8 +990,117 @@ READ_EX:
 	else currentLogger->LogWarn2(L"RegOpenKeyEx Failed : %d", lastError);
 	return false;
 }
+// ===== 多版本兼容辅助：卸载表 / 安装目录软匹配 =====
+
+// 枚举卸载表（32/64 双视图），DisplayName 含极域厂商关键词的项取 DisplayIcon
+static bool FindMythwareUninstallPath(std::wstring& outPath) {
+	struct View { REGSAM sam; };
+	const View views[] = { { KEY_WOW64_32KEY }, { KEY_WOW64_64KEY } };
+	for (int v = 0; v < 2; v++) {
+		HKEY hkUn;
+		if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+			L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 0,
+			KEY_ENUMERATE_SUB_KEYS | views[v].sam, &hkUn) != ERROR_SUCCESS)
+			continue;
+		WCHAR sub[256]; DWORD idx = 0;
+		while (RegEnumKeyW(hkUn, idx++, sub, 256) == ERROR_SUCCESS) {
+			HKEY hk;
+			if (RegOpenKeyExW(hkUn, sub, 0, KEY_QUERY_VALUE | views[v].sam, &hk) != ERROR_SUCCESS) continue;
+			WCHAR disp[512] = {}, icon[MAX_PATH] = {};
+			DWORD sz = sizeof(disp);
+			if (RegQueryValueExW(hk, L"DisplayName", nullptr, nullptr, (BYTE*)disp, &sz) == ERROR_SUCCESS) {
+				if (wcsstr(disp, L"e-Learning") || wcsstr(disp, L"\x6781\x57df") /* 极域 */ ||
+				    wcsstr(disp, L"Mythware") || wcsstr(disp, L"TopDomain")) {
+					sz = sizeof(icon);
+					if (RegQueryValueExW(hk, L"DisplayIcon", nullptr, nullptr, (BYTE*)icon, &sz) == ERROR_SUCCESS && icon[0]) {
+						std::wstring p(icon);
+						// DisplayIcon 常带 ",0" 参数后缀和引号，剥离
+						size_t q = p.find(L','); if (q != std::wstring::npos) p = p.substr(0, q);
+						if (!p.empty() && p.front() == L'"') {
+							p = p.substr(1);
+							size_t r = p.find(L'"'); if (r != std::wstring::npos) p = p.substr(0, r);
+						}
+						outPath = p;
+						RegCloseKey(hk); RegCloseKey(hkUn);
+						return true;
+					}
+				}
+			}
+			RegCloseKey(hk);
+		}
+		RegCloseKey(hkUn);
+	}
+	return false;
+}
+
+// 枚举 Program Files 下极域常见厂商目录（含版本后缀目录），定位 StudentMain*.exe
+static bool FindMythwareInstallDir(std::wstring& outExe) {
+	WCHAR pf[MAX_PATH] = {}, pf86[MAX_PATH] = {};
+	GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH);
+	GetEnvironmentVariableW(L"ProgramFiles(x86)", pf86, MAX_PATH);
+	const wchar_t* roots[] = { pf, pf86, L"C:\\Program Files", L"C:\\Program Files (x86)", nullptr };
+	const wchar_t* dirPrefixes[] = { L"Mythware", L"e-Learning", L"TopDomain", L"\x6781\x57df" /* 极域 */, L"JiYu", L"\x7535\x5b50\x6559\x5ba4" /* 电子教室 */, nullptr };
+	for (int r = 0; roots[r]; r++) {
+		if (!roots[r][0]) continue;
+		for (int d = 0; dirPrefixes[d]; d++) {
+			std::wstring pat = std::wstring(roots[r]) + L"\\" + dirPrefixes[d] + L"*";
+			WIN32_FIND_DATAW fdDir;
+			HANDLE hDir = FindFirstFileW(pat.c_str(), &fdDir);
+			if (hDir == INVALID_HANDLE_VALUE) continue;
+			do {
+				if (!(fdDir.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+				if (wcscmp(fdDir.cFileName, L".") == 0 || wcscmp(fdDir.cFileName, L"..") == 0) continue;
+				std::wstring sub = std::wstring(roots[r]) + L"\\" + fdDir.cFileName;
+				// 平面先找 Student*.exe（多版本兼容命名，全枚举避免首项不符即放弃）
+				WIN32_FIND_DATAW fdExe;
+				HANDLE hExe = FindFirstFileW((sub + L"\\Student*.exe").c_str(), &fdExe);
+				if (hExe != INVALID_HANDLE_VALUE) {
+					do {
+						if (fdExe.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+						if (mythware_ext::IsMythwareProcessName(fdExe.cFileName)) {
+							outExe = sub + L"\\" + fdExe.cFileName;
+							FindClose(hExe); FindClose(hDir);
+							return true;
+						}
+					} while (FindNextFileW(hExe, &fdExe));
+					FindClose(hExe);
+				}
+				// 再扫一层子目录（部分版本套一层版本目录）；独立缓冲避免破坏外层枚举
+				{
+					WIN32_FIND_DATAW fdSub;
+					HANDLE hSub = FindFirstFileW((sub + L"\\*").c_str(), &fdSub);
+					if (hSub != INVALID_HANDLE_VALUE) {
+						do {
+							if (!(fdSub.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+							if (wcscmp(fdSub.cFileName, L".") == 0 || wcscmp(fdSub.cFileName, L"..") == 0) continue;
+							std::wstring subDir = sub + L"\\" + fdSub.cFileName;
+							WIN32_FIND_DATAW fdExe2;
+							HANDLE h2 = FindFirstFileW((subDir + L"\\Student*.exe").c_str(), &fdExe2);
+							if (h2 != INVALID_HANDLE_VALUE) {
+								do {
+									if (fdExe2.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+									if (mythware_ext::IsMythwareProcessName(fdExe2.cFileName)) {
+										outExe = subDir + L"\\" + fdExe2.cFileName;
+										FindClose(h2); FindClose(hSub); FindClose(hDir);
+										return true;
+									}
+								} while (FindNextFileW(h2, &fdExe2));
+								FindClose(h2);
+							}
+						} while (FindNextFileW(hSub, &fdSub));
+						FindClose(hSub);
+					}
+				}
+			} while (FindNextFileW(hDir, &fdDir));
+			FindClose(hDir);
+		}
+	}
+	return false;
+}
+
 bool TrainerWorkerInternal::AppointStudentMainLocation(LPCWSTR fullPath) {
-	if (Path::GetFileName(fullPath) != L"StudentMain.exe")	return false;
+	// 多版本兼容：接受 StudentMain*.exe / StudentM*.exe / Student.exe 等全部极域主进程名
+	if (!mythware_ext::IsMythwareProcessName(Path::GetFileName(fullPath).c_str()))	return false;
 	if (Path::Exists(fullPath)) 
 	{
 		_StudentMainPath = fullPath;
@@ -1004,7 +1120,7 @@ bool TrainerWorkerInternal::LocateStudentMainLocation()
 	WCHAR Data[MAX_PATH];
 	if (MRegReadKeyString64And32(HKEY_LOCAL_MACHINE,
 		L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\e-Learning Class V6.0",
-		L"SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\e-Learning Class V6.0", 
+		L"SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\e-Learning Class V6.0",
 		L"DisplayIcon", Data, MAX_PATH)) {
 
 		if (Path::Exists(Data)) {
@@ -1020,7 +1136,7 @@ bool TrainerWorkerInternal::LocateStudentMainLocation()
 	wstring appointStudentMainPath  = currentApp->GetSettings()->GetSettingStr(L"StudentMainPath", L"", MAX_PATH);
 	if (!StrEmepty(appointStudentMainPath.c_str()) && Path::Exists(appointStudentMainPath)) {
 		wstring fileName = Path::GetFileName(appointStudentMainPath);
-		if (StrEqual(fileName.c_str(), L"StudentMain.exe")) {
+		if (mythware_ext::IsMythwareProcessName(fileName.c_str())) {
 			_StudentMainPath = appointStudentMainPath;
 			_StudentMainFileLocated = true;
 			return true;
@@ -1044,6 +1160,25 @@ bool TrainerWorkerInternal::LocateStudentMainLocation()
 		}
 	}
 
+	// ===== 多版本兼容兑底 =====
+	// 1) 枚举卸载表：DisplayName 含 极域/e-Learning/Mythware/TopDomain 的项取 DisplayIcon
+	std::wstring found;
+	if (FindMythwareUninstallPath(found)) {
+		if (mythware_ext::IsMythwareProcessName(Path::GetFileName(found).c_str()) && Path::Exists(found)) {
+			_StudentMainPath = found;
+			_StudentMainFileLocated = true;
+			currentLogger->Log(L"通过卸载表软匹配定位到极域主进程： %s", found.c_str());
+			return true;
+		}
+	}
+	// 2) 枚举 Program Files 下 Mythware*/e-Learning*/极域*/TopDomain* 目录找 StudentMain*.exe
+	if (FindMythwareInstallDir(found)) {
+		_StudentMainPath = found;
+		_StudentMainFileLocated = true;
+		currentLogger->Log(L"通过安装目录枚举定位到极域主进程： %s", found.c_str());
+		return true;
+	}
+
 	return false;
 }
 bool TrainerWorkerInternal::LocateStudentMain(DWORD *outFirstPid)
@@ -1052,7 +1187,11 @@ bool TrainerWorkerInternal::LocateStudentMain(DWORD *outFirstPid)
 	{
 		bool done = false;
 		for (PSYSTEM_PROCESSES p = current_system_process; !done; p = PSYSTEM_PROCESSES(PCHAR(p) + p->NextEntryOffset)) {
-			if (p->ImageName.Length && StrEqual(p->ImageName.Buffer, L"StudentMain.exe"))
+			// 多版本兼容：名单+前缀通配（ImageName 非 null 结尾，先构造安全字符串）
+			std::wstring img;
+			if (p->ImageName.Length && p->ImageName.Buffer)
+				img.assign(p->ImageName.Buffer, p->ImageName.Length / sizeof(WCHAR));
+			if (!img.empty() && mythware_ext::IsMythwareProcessName(img.c_str()))
 			{
 				if (outFirstPid)*outFirstPid = (DWORD)p->ProcessId;
 				if (!_StudentMainFileLocated) {
@@ -1447,7 +1586,7 @@ void TrainerWorkerInternal::ManualFull(bool fk)
 	{
 		if (fk) {
 			SetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_EXSTYLE) | WS_EX_TOPMOST);
-			SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE, GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) ^ (WS_BORDER | WS_OVERLAPPEDWINDOW) | WS_SYSMENU);
+			SetWindowLong(_CurrentBroadcastWnd, GWL_STYLE, (GetWindowLong(_CurrentBroadcastWnd, GWL_STYLE) ^ (WS_BORDER | WS_OVERLAPPEDWINDOW)) | WS_SYSMENU);
 			SetWindowPos(_CurrentBroadcastWnd, HWND_TOPMOST, 0, 0, screenWidth, screenHeight, SWP_SHOWWINDOW);
 			SendMessage(_CurrentBroadcastWnd, WM_SIZE, 0, MAKEWPARAM(screenWidth, screenHeight));
 		}
@@ -1511,7 +1650,7 @@ void TrainerWorkerInternal::FixWindow(HWND hWnd, LPWSTR text)
 	{
 		oldLong = GetWindowLong(hWnd, GWL_EXSTYLE);
 		{
-			SetWindowLong(hWnd, GWL_EXSTYLE, oldLong ^ WS_EX_APPWINDOW | WS_EX_NOACTIVATE);
+			SetWindowLong(hWnd, GWL_EXSTYLE, (oldLong ^ WS_EX_APPWINDOW) | WS_EX_NOACTIVATE);
 			SetWindowPos(hWnd, 0, 20, 20, 90, 150, SWP_NOZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
 			ShowWindow(hWnd, SW_HIDE);
 		}
@@ -1616,59 +1755,44 @@ LRESULT CALLBACK TrainerWorkerInternal::CBTProc(int nCode, WPARAM wParam, LPARAM
 
 bool UnDecryptJiyuKnock(BYTE* Data, DWORD cbData, WCHAR* ss)
 {
-	//反编译的代码 - SEH removed for MinGW compatibility
+	// 修复 P1-6：原反编译实现的 do...while(v15) 以"读到 0 字符"为唯一终止条件，
+	// 既未校验 Data[0]（字符串偏移）是否落在 cbData 内，也未限制向栈上 v4[34] 的
+	// 拷贝长度；畸形/篡改的注册表值会导致越界读 Data 与越界写栈。
+	// MinGW 无 SEH，catch(...) 捕获不到访问冲突，因此改为显式边界检查。
 	if (!Data || cbData < 4 || !ss) return false;
 
-	// Null-terminate output first
+	// 与原实现一致：先把输出清零（调用方为 WCHAR[34]）
 	memset(ss, 0, 32 * sizeof(WCHAR));
 
-	try {
-		DWORD v5; // esi
-		DWORD v6; // ecx
-		BYTE *v7; // eax
-		DWORD v8; // edx
-		BYTE *i;
-		v5 = cbData;
-		v6 = cbData >> 2;
-		v7 = Data;
-		if (cbData >> 2)
-		{
-			v8 = cbData >> 2;
-			do
-			{
-				*(DWORD *)v7 ^= 0x50434C45u;
-				v7 += 4;
-				--v8;
-			} while (v8);
-		}
-		for (i = Data; v6; --v6)
-		{
-			*(DWORD *)i ^= 0x454C4350u;
-			i += 4;
-		}
-		WORD v4[34];
-		v4[0] = 0;
-		memset(&v4[1], 0, 0x40u);
-
-		int a1 = (int)&v4;
-
-		int v13; // edi
-		BYTE *v14; // eax
-		__int16 v15; // cx
-		v13 = a1 - Data[0];
-		v14 = &Data[Data[0]];
-		do
-		{
-			v15 = *(WORD *)v14;
-			*(WORD *)&v14[v13 - (DWORD)Data] = *(WORD *)v14;
-			v14 += 2;
-		} while (v15);
-
-
-		for (int i = 0; i < 32; i++) ss[i] = v4[i];
-		return true;
+	// 原两轮 DWORD 异或（0x50434C45 与 0x454C4350）合并为一次等价异或，
+	// 用 memcpy 避免未对齐指针解引用；仅处理完整 DWORD。
+	const DWORD kXor = 0x50434C45u ^ 0x454C4350u;
+	DWORD dwords = cbData >> 2;
+	for (DWORD d = 0; d < dwords; ++d) {
+		DWORD v;
+		memcpy(&v, Data + d * 4, sizeof(v));
+		v ^= kXor;
+		memcpy(Data + d * 4, &v, sizeof(v));
 	}
-	catch (...) {
-		return false;
+
+	// 解密后的首字节是字符串在 Data 内的偏移，必须落在有效范围内。
+	DWORD off = Data[0];
+	if (off >= cbData || (cbData - off) < sizeof(WORD)) return false;
+
+	// 目标 v4 有 34 个 WORD；最多写 33 个（下标 0..32），末位保留给 NUL。
+	WORD v4[34] = { 0 };
+	DWORD maxWords = (cbData - off) / sizeof(WORD);
+	if (maxWords > 33) maxWords = 33;
+	bool terminated = false;
+	for (DWORD k = 0; k < maxWords; ++k) {
+		WORD w;
+		memcpy(&w, Data + off + k * sizeof(WORD), sizeof(w));
+		v4[k] = w;
+		if (w == 0) { terminated = true; break; }
 	}
+	// 没有终止符说明数据被截断/损坏，直接失败，不猜测截断位置。
+	if (!terminated) return false;
+
+	for (DWORD i = 0; i < 32; ++i) ss[i] = (WCHAR)v4[i];
+	return true;
 }

@@ -49,9 +49,11 @@ static std::wstring ArchPath(const std::wstring& dllPath, bool want64) {
 }
 
 // 外部注入器：32 位进程无法直接注入 64 位目标，交给同目录的 JyuInject64.exe
-// 参数：<pid> <dllPath> <topmost 0|1> <anticapture 0|1>
+// 统一协议: JyuInject64.exe <pid> <dllPath> <mode> <arg1> <arg2>
+//   mode=1 call: arg1=hwnd(十进制 ULONG_PTR), arg2=affinity → RemoteSetAffinity
+//   mode=0 load: arg1=topmost, arg2=anticapture            → SetFlags
 static Result RunExternalInjector(DWORD pid, const std::wstring& dllPath,
-                                  bool topmost, bool anticapture) {
+                                  int mode, ULONG_PTR arg1, DWORD arg2) {
     Result result = {};
     wchar_t self[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -63,12 +65,13 @@ static Result RunExternalInjector(DWORD pid, const std::wstring& dllPath,
         result.error = L"目标为 64 位进程，32 位主程序无法直接注入，且未找到 JyuInject64.exe";
         return result;
     }
-    wchar_t cmd[MAX_PATH * 2 + 64] = {};
-    swprintf_s(cmd, L"\"%s\" %lu \"%s\" %d %d",
-               exe.c_str(), pid, dllPath.c_str(), topmost ? 1 : 0, anticapture ? 1 : 0);
+    std::wstring cmd = L"\"" + exe + L"\" " + std::to_wstring((unsigned long)pid) +
+                       L" \"" + dllPath + L"\" " + std::to_wstring(mode) + L" " +
+                       std::to_wstring((unsigned long long)arg1) + L" " +
+                       std::to_wstring((unsigned long)arg2);
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE,
+    if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE,
                         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         result.error = L"启动 JyuInject64.exe 失败: " + WSTR(GetLastError());
         return result;
@@ -111,6 +114,9 @@ static ArchPlan PlanInjection(DWORD pid, const std::wstring& dllPath) {
     return p;
 }
 
+// 与 JyuHideHook.cpp 的 RemoteAffinityParams 保持一致（32 位主程序下为 8 字节）
+struct RemoteAffinityParams { HWND hwnd; DWORD affinity; };
+
 Result InjectAndCall(HWND hwnd,
                      const std::wstring& dllPath,
                      const char* funcName,
@@ -127,8 +133,18 @@ Result InjectAndCall(HWND hwnd,
     ArchPlan plan = PlanInjection(pid, dllPath);
     if (!plan.ok) { result.error = plan.error; return result; }
     if (plan.needExternal) {
-        result.error = L"目标进程与本程序位数不同，无法远程调用 " + AsciiToWide(funcName) +
-                       L"；请改用 JyuInject64.exe（仅支持加载）";
+        // 32 位主程序无法直接向 64 位目标 CreateRemoteThread，委托同目录的
+        // 64 位注入器执行「注入 DLL + 远程调用 RemoteSetAffinity」。
+        // 目前仅 Alt+H 隐藏链使用的 RemoteSetAffinity 有对应外部实现。
+        if (strcmp(funcName, "RemoteSetAffinity") != 0 || !params ||
+            paramsSize < sizeof(RemoteAffinityParams)) {
+            result.error = L"目标进程与本程序位数不同，且导出函数 " + AsciiToWide(funcName) +
+                           L" 无 64 位外部注入实现";
+            return result;
+        }
+        const RemoteAffinityParams* p = (const RemoteAffinityParams*)params;
+        result = RunExternalInjector(pid, plan.dllPath, 1, (ULONG_PTR)p->hwnd, p->affinity);
+        if (result.success) result.exitCode = 0;  // RemoteSetAffinity 约定 0=成功
         return result;
     }
     const std::wstring& useDll = plan.dllPath;
@@ -230,7 +246,7 @@ Result InjectDllOnly(DWORD pid, const std::wstring& dllPath) {
     Result result = {};
     ArchPlan plan = PlanInjection(pid, dllPath);
     if (!plan.ok) { result.error = plan.error; return result; }
-    if (plan.needExternal) return RunExternalInjector(pid, plan.dllPath, false, false);
+    if (plan.needExternal) return RunExternalInjector(pid, plan.dllPath, 0, 0, 0);
     const std::wstring& useDll = plan.dllPath;
 
     HANDLE hProcess = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE, FALSE, pid);
@@ -246,9 +262,15 @@ Result InjectDllOnly(DWORD pid, const std::wstring& dllPath) {
     auto pfnLL = (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
     HANDLE t = CreateRemoteThread(hProcess, nullptr, 0, pfnLL, pRemote, 0, nullptr);
     if (!t) { result.error = L"CreateRemoteThread 失败: " + WSTR(GetLastError()); VirtualFreeEx(hProcess, pRemote, 0, MEM_RELEASE); CloseHandle(hProcess); return result; }
-    WaitForSingleObject(t, 5000);
+    // 修复 P1-7：同样对注入线程加超时判定，避免 STILL_ACTIVE(259) 被误判为加载成功。
+    DWORD wait = WaitForSingleObject(t, 5000);
     DWORD rc = 0; GetExitCodeThread(t, &rc); CloseHandle(t);
     VirtualFreeEx(hProcess, pRemote, 0, MEM_RELEASE); CloseHandle(hProcess);
+    if (wait != WAIT_OBJECT_0) {
+        result.error = (wait == WAIT_TIMEOUT) ? L"LoadLibraryW 远程线程超时（5 秒）"
+                                              : L"等待 LoadLibraryW 远程线程失败: " + WSTR(GetLastError());
+        return result;
+    }
     if (rc == 0) { result.error = L"LoadLibraryW 返回 NULL, DLL 未成功加载"; return result; }
     result.success = true; result.exitCode = rc;
     logger::Info(L"DLL 注入成功 PID=" + WSTR(pid));
@@ -266,15 +288,27 @@ Result UnInjectDll(DWORD pid, const std::wstring& moduleName) {
     auto pGMH = (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetModuleHandleW");
     HANDLE t = CreateRemoteThread(hProcess, nullptr, 0, pGMH, pRemoteName, 0, nullptr);
     if (!t) { result.error = L"GetModuleHandleW 远程调用失败: " + WSTR(GetLastError()); VirtualFreeEx(hProcess, pRemoteName, 0, MEM_DECOMMIT); CloseHandle(hProcess); return result; }
-    WaitForSingleObject(t, INFINITE);
+    // 修复 P1-7：远程线程若挂起（loader lock、目标进程暂停等），INFINITE 会永久阻塞调用线程。
+    DWORD wait = WaitForSingleObject(t, 5000);
     DWORD hMod = 0; GetExitCodeThread(t, &hMod); CloseHandle(t);
     VirtualFreeEx(hProcess, pRemoteName, 0, MEM_DECOMMIT);
+    if (wait != WAIT_OBJECT_0) {
+        result.error = (wait == WAIT_TIMEOUT) ? L"GetModuleHandleW 远程线程超时（5 秒）"
+                                              : L"等待 GetModuleHandleW 远程线程失败: " + WSTR(GetLastError());
+        CloseHandle(hProcess);
+        return result;
+    }
     if (hMod == 0) { result.error = L"目标进程找不到模块 " + moduleName; CloseHandle(hProcess); return result; }
     auto pFL = (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "FreeLibrary");
     t = CreateRemoteThread(hProcess, nullptr, 0, pFL, (LPVOID)(DWORD_PTR)hMod, 0, nullptr);
     if (!t) { result.error = L"FreeLibrary 远程调用失败: " + WSTR(GetLastError()); CloseHandle(hProcess); return result; }
-    WaitForSingleObject(t, INFINITE);
+    wait = WaitForSingleObject(t, 5000);
     GetExitCodeThread(t, &result.exitCode); CloseHandle(t); CloseHandle(hProcess);
+    if (wait != WAIT_OBJECT_0) {
+        result.error = (wait == WAIT_TIMEOUT) ? L"FreeLibrary 远程线程超时（5 秒），未确认卸载结果"
+                                              : L"等待 FreeLibrary 远程线程失败: " + WSTR(GetLastError());
+        return result;
+    }
     result.success = true;
     logger::Info(L"已卸载 DLL PID=" + WSTR(pid));
     return result;
@@ -285,7 +319,7 @@ struct Flags { BOOL topmost; BOOL anticapture; };
 
 Result InjectAndConfigure(DWORD pid, const std::wstring& dllPath,
                           bool topmost, bool anticapture,
-                          bool importToolkitReg = true) {
+                          bool importToolkitReg) {
     Result result = {};
     if (pid == 0 || pid == GetCurrentProcessId()) {
         result.error = L"无效 PID";
@@ -294,7 +328,8 @@ Result InjectAndConfigure(DWORD pid, const std::wstring& dllPath,
 
     ArchPlan plan = PlanInjection(pid, dllPath);
     if (!plan.ok) { result.error = plan.error; return result; }
-    if (plan.needExternal) return RunExternalInjector(pid, plan.dllPath, topmost, anticapture);
+    if (plan.needExternal) return RunExternalInjector(pid, plan.dllPath, 0,
+                                                      topmost ? 1 : 0, anticapture ? 1 : 0);
     const std::wstring& useDll = plan.dllPath;
 
     // 可选: 先导入 Toolkit_fix.reg (极域置顶需要根证书修复)
