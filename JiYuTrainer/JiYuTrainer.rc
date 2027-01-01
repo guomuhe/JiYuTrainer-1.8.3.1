@@ -38,10 +38,10 @@ FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     DEFPUSHBUTTON   "我同意并开始使用软件",IDYES,143,126,119,14
     PUSHBUTTON      "我不同意",IDNO,266,126,53,14
-    LTEXT           "免责声明：本软件研发之初仅供学习交流使用，",IDC_STATIC,11,13,268,10
-    LTEXT           "严禁将该软件用于不符合法律、道德的行为，本软件仅供技术交流，擅自用于不正当行为所造成的后果将由您自行承担！",IDC_STATIC_RED,11,25,308,49
-    LTEXT           "自您使用本软件起，即表明您同意了该声明。",IDC_STATIC,11,112,161,8
-    LTEXT           "该软件商标与版权受到国际法的保护，任何人不得将本软件用于任何商业用途！\n您在传播、分发本软件的副本时不得删除本软件的任何所有权声明或商标。",IDC_STATIC,13,79,312,20
+    LTEXT           "免责声明：本软件仅供学习与技术交流使用，",IDC_STATIC,11,13,268,10
+    LTEXT           "请在遵守所在地法律法规及所在场所管理规定的前提下使用本软件；严禁用于破坏教学秩序、侵犯他人合法权益或规避合法监管等不当用途。因不当使用所产生的一切后果由使用者自行承担，作者不承担任何责任。",IDC_STATIC_RED,11,25,308,49
+    LTEXT           "使用即表示您已同意本声明及 MIT 许可证。",IDC_STATIC,11,112,161,8
+    LTEXT           "本软件依 MIT 许可证开源，允许复制、修改、分发及商用，须保留版权与许可声明。\n软件按现状提供，不附带任何明示或默示担保。",IDC_STATIC,13,79,312,20
     LTEXT           "JiYuTrainer V1.8.3.6",IDC_STATIC,14,130,75,8,WS_DISABLED
 END
 
@@ -182,11 +182,11 @@ BEGIN
     BEGIN
         BLOCK "080404b0"
         BEGIN
-            VALUE "CompanyName", "?????"
+            VALUE "CompanyName", "guomuhe"
             VALUE "FileDescription", "JiYu Trainer Pocket Edition"
             VALUE "FileVersion", "1.8.3.6"
             VALUE "InternalName", "JiYuTrai.exe"
-            VALUE "LegalCopyright", "Copyright ? 2026 ?????, All rights reserved."
+            VALUE "LegalCopyright", "Copyright (c) 2026 guomuhe. Licensed under the MIT License."
             VALUE "OriginalFilename", "JiYuTrai.exe"
             VALUE "ProductName", "JiYu Trainer"
             VALUE "ProductVersion", "1.8.3.6"

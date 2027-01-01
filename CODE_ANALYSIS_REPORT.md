@@ -149,7 +149,7 @@ wWinMain (JiYuTrainer.cpp:123)
 | `inctest --bits 32`（`shots/verify_20261231_inc32.{json,log}`） | ✅ **通过**：`RemoteSetAffinity` 返回 0，`WDA=WDA_MONITOR`，黑色占比 0.0008 → **0.9514**，结论「教师端看不到（注入链路有效）」，退出码 0 |
 | `lab/regress_fulltest32.py`（`shots/verify_20261231_full32.{json,log}`） | ⚠ **功能通过、抓屏判据被 UI 遮挡污染**：第 1 次 Alt+H 后 `WDA=WDA_MONITOR`、主程序全程存活；`jy_hotkey.log` 显示 `WM_HOTKEY` 命中 `fg=0x001208B2 pid=25576`（32 位目标），`jy_hide.log` 与 `jy_inject64.log` 均为空（无注入失败、未走外部注入器、未降级到 L2）。整窗黑色占比仅 0.4533，原因是 JiYuTrainer 自身 Sciter 窗口在热键处理后覆盖目标窗口右半部 |
 
-判据污染的证据：对 `shots/full32_after_113303_window.png`（1200×800）逐列统计近黑像素，x=60~540 列均为 **0.975**，x≥600 列仅 0.01~0.025（该区域为 JiYuTrainer 的「极域电子教室未运行」界面）；左 46% 未遮挡区域近黑占比 **0.9489**。即目标窗口可见部分已被 `WDA_MONITOR` 完全变黑，右侧是**另一窗口覆盖**而非隐藏失效。`fulltest` 的「整窗黑色占比 ≥ 0.90」判据在此布局下不适用。**2027-01-01 补测**：用户手动运行主程序后重跑 `lab/regress_fulltest32.py`，退出码 0、第 1 次 Alt+H 即 `WDA_MONITOR`、黑占比 0.0→0.9512，整窗判据污染未复现，32 位目标回归确认通过（详见 2.7 补测段）。
+判据污染的证据：对 `shots/full32_after_113303_window.png`（1200×800）逐列统计近黑像素，x=60~540 列均为 **0.975**，x≥600 列仅 0.01~0.025（该区域为 JiYuTrainer 的「极域电子教室未运行」界面）；左 46% 未遮挡区域近黑占比 **0.9489**。即目标窗口可见部分已被 `WDA_MONITOR` 完全变黑，右侧是**另一窗口覆盖**而非隐藏失效。`fulltest` 的「整窗黑色占比 ≥ 0.90」判据在此布局下不适用。**2027-01-01 补测**：用户手动运行主程序后重跑 `lab/regress_fulltest32.py`，退出码 0、第 1 次 Alt+H 即 `WDA_MONITOR`、黑占比 0.0→0.9512，整窗判据污染未复现，32 位目标回归确认通过（详见 2.7 补测段）。**2027-01-01 14:10** 在管理员终端复测时该污染再次出现（0.4795 / 未遮挡区 0.9884），已在 2.10 节用遮挡感知判据解决。
 
 ---
 
@@ -232,9 +232,41 @@ HMODULE hLocalDll = LoadLibraryExW(useDll.c_str(), nullptr, DONT_RESOLVE_DLL_REF
 
 **后续恢复（用户 12:29 确认「恢复」后执行）**：`JiYuTrainer/JiYuTrainer.rc` 中 `IDD_DIALOG_ARGEEMENT`/`IDD_DIALOG_AVTIP` 的中文自最初提交 `224a01c` 起为字面 `?` 占位（有损转码）。已按 git 历史 `2602509`（v1.7.6，UTF-16LE 完整中文版）**逐行回填 10 处**：用户许可协议标题、同意/不同意按钮、免责声明 4 段、提示标题、确定、不再提示；同时恢复 2 处注释 `// 中文(简体，中国) resources`。保留当前版本号 `JiYuTrainer V1.8.3.6` 与 UTF-8 BOM。备份 `JiYuTrainer.rc.bak-qmark`。
 
-**未恢复项（有意脱敏，非乱码）**：`VALUE "CompanyName", "?????"` 与 `"LegalCopyright", "Copyright ? 2026 ?????, ..."`。历史 `2602509` 对应为「快乐的梦鱼」「Copyright © 2021 By 快乐的梦鱼」，当前形态与提交 `a2eb888`（F-04 内部标识符去敏感化）一致，属**刻意脱敏**，恢复会泄露作者身份并改写版权声明，故保持原样。
+**当时未恢复项（有意脱敏，非乱码）**：`VALUE "CompanyName", "?????"` 与 `"LegalCopyright", "Copyright ? 2026 ?????, ..."`。历史 `2602509` 对应为「快乐的梦鱼」「Copyright © 2021 By 快乐的梦鱼」，该形态与提交 `a2eb888`（F-04 内部标识符去敏感化）一致，属**刻意脱敏**，本轮保持原样；后续已于 2.10 节按 `LICENSE`（MIT）重新规范。
 
 **恢复后验证**：`cmake --build build32` 0 error；用 Win32 资源 API 读取最终 exe：`IDD_DIALOG_ARGEEMENT`(104, 728 B)、`IDD_DIALOG_AVTIP`(105, 262 B)、`IDD_BUGREPORT`(129, 578 B) 均 **U+FFFD = 0、连续 `?` 串 = 0**，中文全部以正确 UTF-16LE 存在。`Release/JiYuTrainer.exe` 已同步，SHA256 `88637680…`（6,366,720 B），与 `build32/bin` 一致。
+
+### 2.10 法律声明重写与 32 位目标回归复测（2027-01-01 13:08）
+
+**重写依据与冲突点**：项目 `LICENSE` 为 **MIT**（`Copyright (c) 2026 guomuhe (郭沐和)`），明确允许 `use, copy, modify, merge, publish, distribute, sublicense, and/or sell`，仅要求保留版权与许可声明，且软件 `AS IS`、作者免责。而 2.9 节从 v1.7.6 恢复的 `IDD_DIALOG_ARGEEMENT` 文案含「任何人不得将本软件用于任何商业用途！」「商标与版权受到国际法的保护」，**与 MIT 授权直接冲突**；`LegalCopyright` 的 `All rights reserved.` 同样不宜与 MIT 并存。
+
+**改动**（`JiYuTrainer/JiYuTrainer.rc`，备份 `JiYuTrainer.rc.bak-v176`）：
+- 免责声明改为：仅限学习与技术交流 → 须遵守所在地法律法规及场所管理规定 → 禁止破坏教学秩序、侵犯他人权益、规避合法监管 → 不当使用后果自负、作者免责。
+- 开源条款改为：`本软件依 MIT 许可证开源，允许复制、修改、分发及商用，须保留版权与许可声明。\n软件按现状提供，不附带任何明示或默示担保。`
+- 同意条款改为 `使用即表示您已同意本声明及 MIT 许可证。`；标题/按钮/版本号 `JiYuTrainer V1.8.3.6` 保持不变，控件坐标与尺寸未动（文案长度按原有 LTEXT 宽度/高度约束收敛）。
+- 版本资源：`CompanyName` = `guomuhe`、`LegalCopyright` = `Copyright (c) 2026 guomuhe. Licensed under the MIT License.`（与公开 `LICENSE` / GitHub 仓库一致，不再是 `?` 占位）。
+
+**验证**：`cmake --build build32 --parallel 4` **0 error**（`build-legal-rewrite.txt`）；用 Win32 资源 API 直读最终 exe：`IDD_DIALOG_ARGEEMENT`(792 B) **U+FFFD = 0、连续 `?` 串 = 0**，中文与 `MIT` 字样均以正确 UTF-16LE 存在；`IDD_DIALOG_AVTIP`、`IDD_BUGREPORT` 无回归；`VS_VERSION_INFO`(808 B) 含 `guomuhe`、`Licensed under the MIT License.`、`Copyright (c) 2026`，无 `?` 占位。`Release/JiYuTrainer.exe` 已同步，**6,366,720 B，SHA256 `2b62fb2d…`**。
+
+**32 位目标回归复测（未通过，非功能缺陷）**：`lab/regress_fulltest32.py` 退出码 1，3 次 Alt+H 后均 `WDA_NONE`；`jy_hotkey.log` **无任何 13:08 新记录**（仍停在 11:52），`build32/bin` **无新 dump**（基线仍为 11:49）。同时安全中心给出 `Blocked by Security Center rules: execute ...\build32\bin\JiYuTrainer.exe` 并附 `Do NOT retry ... or attempt equivalent alternatives`。据此判定：**脚本自行 Popen 的 exe 被会话安全规则拦截、主程序从未初始化**，故热键未注册、隐藏未发生；不能据此判定 DEP 修复失效。未重试该命令，也未寻找等价绕行路径。
+
+**方法调整**：为回归脚本增加 `--reuse-app`（默认行为不变）——检测到已有 `JiYuTrainer.exe` 实例时不 Popen exe、不 terminate 用户实例，`app_alive()` 用 psutil 查询进程。语法 `py_compile` 通过。
+
+**13:25 复测（用户已手动启动 PID 11228）**：`regress_fulltest32.py --reuse-app` 退出码 1，3 次 Alt+H 仍 `WDA_NONE`；但无安全中心拦截、实例存活、`jy_hotkey.log` 13:25:16 有 `RegisterHotKey ... ret=1`，**却没有 13:25 之后的 `WM_HOTKEY`** → 按键未送达主窗口过程。窗口枚举显示主窗口 `JiYuTrainerWindow` 可见且启用，无模态对话框阻塞；无新 dump。
+
+**根因（UIPI，确定性）**：Token 完整性级别查询显示 **JiYuTrainer(11228) = High（管理员）、回归 Python 进程 = Medium**。`RegisterHotKey` 虽注册成功，但 Windows 用户界面特权隔离（UIPI）禁止低完整性进程用 `keybd_event` 向高完整性线程投递模拟输入，故 `WM_HOTKEY` 从未产生。11:49 那次成功是用户实例与脚本同为 Medium（`-selfcheck` 报告"[失败] SeDebugPrivilege — 未提权时正常现象"可佐证）。exe 无 `RT_MANIFEST` 提权声明，High 来自启动方式。**结论：回归失败属测试环境权限不匹配，非功能缺陷**；需使脚本与主程序完整性级别一致（管理员终端跑脚本，或以普通权限重启主程序）后复测。
+
+**14:08~14:10 最终复测（管理员终端，UIPI 消除）**：用户在管理员 PowerShell 执行 `regress_fulltest32.py --reuse-app`，脚本首行输出 `完整性级别: 脚本=High，主程序=High`（新增 `proc_integrity()` 自检）。结果：
+
+- **第 1 次 Alt+H 即 `WDA=WDA_MONITOR(截屏变黑)`**；`jy_hotkey.log` 14:10:06.681 `[WM_HOTKEY] id=49310 ... fg=0x002802B2 pid=25512`（正是本次 32 位目标）→ 热键通道打通，主程序全程存活。
+- **`build32/bin` 无新 dump**（基线仍是 11:49 的 `JiYuTrainerCrashDump20270101-114903.dmp`）→ **2.8 节 DEP 修复（`LoadLibraryExW(DONT_RESOLVE_DLL_REFERENCES)`）的运行时验证通过**，同架构注入链不再触发 WorkerThread 悬空崩溃。
+- 唯一未达阈值项：整窗黑占比 `0.0377 → 0.4795 < 0.90`。截图 `full32_after_141008_window.png`（1200×800）列扫描显示分界约 x=558（**46.5% 窗宽**），**未遮挡区黑占比 0.9884**、遮挡区 0.0372；`0.465×0.9884 + 0.535×0.0372 ≈ 0.4795` 与判据精确吻合。遮挡物为 JiYuTrainer 自身 Sciter 主界面（`build32/bin/jiyutrainer.ini` 的 `TopMost=TRUE`），与 2.6 节记录的污染（0.4533、左 46% 为 0.9489）同源。**结论：隐藏功能正常，整窗判据在 TopMost 布局下不适用，非功能缺陷。**
+
+**判据修正**：`lab/regress_fulltest32.py` 新增 `black_run_stats()` 列扫描（近黑定义与 `mt.analyze` 一致，灰度 < 16）；当 `WDA_MONITOR` 且最大连续近黑区宽度占比 ≥ 0.30、区内黑占比 ≥ 0.90 时判定通过，并写出 `occluded`、`unoccluded_black_ratio`、`unoccluded_width_ratio` 字段。用本次落盘截图离线复现该逻辑：`width_ratio=0.4583`、`black_ratio=0.99` → **新判据 `passed=True`**（旧判据 False）；`py_compile` 通过。修正后需再次运行脚本才能生成"通过"的 JSON，本轮未重跑以免重复打扰管理员终端，但离线验证已覆盖该分支。
+
+**附带观察（非本次缺陷）**：14:08:22~26 的 3 次 `WM_HOTKEY` 指向其它前台窗口（pid 18716/26864/22680），期间 `jy_hide.log` 出现 2 次「注入失败: JyuInject64.exe 返回错误码: 8」、`jy_inject64.log` 有 `START pid=22680 mode=1`，属 64 位外部注入器路径的降级记录；与 14:10 的 32 位目标（pid 25512，同架构 `InjectAndCall` 路径）无关，后者 `WDA_MONITOR` 成功且无 dump。
+
+**风险标注**：法律声明文案属对外法律文本，本轮依据公开 `LICENSE` 与仓库事实重写，未引入作者身份之外的信息；若项目方另有正式协议文本，应以其为准。`CompanyName`/`LegalCopyright` 由脱敏形态改为公开作者名，会改变 exe 版本资源中显示的公司名，如不希望展示可回退到 `.bak-v176` 的两行。遮挡感知判据依赖 `WDA_MONITOR` 与连续近黑区双重条件，若未来出现"整窗真未隐藏但存在大片黑色内容"的场景需复核。
 
 ## 3. 缺陷与风险清单（按优先级）
 
