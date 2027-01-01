@@ -25,7 +25,7 @@ public:
 	bool IsPickMode() const { return m_pickMode; }
 
 	// ★ 窗口列表选择对话框
-	void ShowWindowListDialog();  // 列出所有窗口让用户选择
+	void ShowWindowListDialog();  // 仅列出可前台切换窗口，缩略图卡片供选择
 
 private:
 	HWND m_hWnd = nullptr;
@@ -56,8 +56,8 @@ private:
 	// 绘制
 	void DrawContent(HDC hdc, int sz);
 
-	// 防屏录
-	void ApplyAntiCapture(HWND hWnd);
+	// 防屏录：返回是否实际生效（供成功提示判定）
+	bool ApplyAntiCapture(HWND hWnd);
 
 	// 右键菜单
 	void ShowContextMenu(HWND hWnd);

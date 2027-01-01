@@ -3,9 +3,14 @@
 // 拾取模式：全屏透明覆盖，用户点击目标窗口 → SetWindowDisplayAffinity
 #include "FloatingWindow.h"
 #include "MythwareExt.h"
+#include "NTDExt.h"
 #include "Resource.h"
 #include <tlhelp32.h>
 #include <cstdio>
+#include <cwchar>
+#include <vector>
+#include <string>
+#include <algorithm>
 
 #define FLOAT_SIZE 33
 
@@ -69,19 +74,145 @@ FloatingWindow::~FloatingWindow() {
 }
 
 // ── 防屏录 ───────────────────────────────────────────
-void FloatingWindow::ApplyAntiCapture(HWND hWnd) {
-	typedef BOOL(WINAPI* SDA_t)(HWND, DWORD);
-	static SDA_t fnSDA = nullptr;
-	if (!fnSDA) {
-		fnSDA = (SDA_t)::GetProcAddress(::GetModuleHandleW(L"user32.dll"),
-			"SetWindowDisplayAffinity");
+// 对指定窗口设置防屏录，返回是否「实际生效」。
+// ★ 关键：SetWindowDisplayAffinity 只允许操作本进程窗口，跨进程直接调用
+//   会返回 ERROR_ACCESS_DENIED(5)。必须走 NTDExt 的注入链：对其它进程
+//   注入 JyuHideHook.dll 并在其进程内调用 RemoteSetAffinity（见 NTDExt.cpp）。
+// 极域 GDI BitBlt 抓屏只尊重 WDA_MONITOR，故优先 1；失败再试 0x11（WGC/OBS 现代录屏）。
+// 跨进程 GetWindowDisplayAffinity 查询不可靠，因此以注入链返回值为成功判据。
+static bool SetAntiCapture(HWND hWnd) {
+	if (!hWnd || !::IsWindow(hWnd)) return false;
+	if (NTDExt::ApplyWindowDisplayAffinityTo(hWnd, WDA_MONITOR)) return true;
+	if (NTDExt::ApplyWindowDisplayAffinityTo(hWnd, WDA_EXCLUDEFROMCAPTURE)) return true;
+	return false;
+}
+
+// ── 防屏录成功提示：无焦点、自动淡出的轻量 Toast ──────
+static const wchar_t* const kJyuToastClass = L"JyuAntiCaptureToast";
+
+struct ToastCtx {
+	std::wstring text;
+	int alpha = 0;
+	int stage = 0;   // 0=淡入 1=停留 2=淡出
+};
+
+static LRESULT CALLBACK ToastWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+	ToastCtx* c = (ToastCtx*)::GetWindowLongPtrW(h, GWLP_USERDATA);
+	switch (m) {
+	case WM_TIMER:
+		if (w != 1 || !c) break;
+		if (c->stage == 0) {
+			c->alpha += 40;
+			if (c->alpha >= 235) { c->alpha = 235; c->stage = 1; ::SetTimer(h, 1, 1400, NULL); }
+			::SetLayeredWindowAttributes(h, 0, (BYTE)c->alpha, LWA_ALPHA);
+		} else if (c->stage == 1) {
+			c->stage = 2;
+			::SetTimer(h, 1, 35, NULL);
+		} else {
+			c->alpha -= 32;
+			if (c->alpha <= 0) { ::DestroyWindow(h); return 0; }
+			::SetLayeredWindowAttributes(h, 0, (BYTE)c->alpha, LWA_ALPHA);
+		}
+		return 0;
+	case WM_PAINT: {
+		PAINTSTRUCT ps;
+		HDC hdc = ::BeginPaint(h, &ps);
+		RECT rc; ::GetClientRect(h, &rc);
+		HDC mem = ::CreateCompatibleDC(hdc);
+		HBITMAP bm = ::CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+		HGDIOBJ oldBm = ::SelectObject(mem, bm);
+		HBRUSH brBg = ::CreateSolidBrush(RGB(30, 36, 46));
+		HPEN pen = ::CreatePen(PS_SOLID, 1, RGB(70, 82, 100));
+		HGDIOBJ oldBr = ::SelectObject(mem, brBg);
+		HGDIOBJ oldPen = ::SelectObject(mem, pen);
+		::RoundRect(mem, 0, 0, rc.right - 1, rc.bottom - 1, 18, 18);
+		// 绿色圆形底
+		HBRUSH brOk = ::CreateSolidBrush(RGB(46, 204, 113));
+		HGDIOBJ oldOk = ::SelectObject(mem, brOk);
+		::SelectObject(mem, ::GetStockObject(NULL_PEN));
+		::Ellipse(mem, 18, 20, 46, 48);
+		::SelectObject(mem, oldOk);
+		::DeleteObject(brOk);
+		// 白色对勾
+		HPEN penTick = ::CreatePen(PS_SOLID, 3, RGB(255, 255, 255));
+		HGDIOBJ oldTick = ::SelectObject(mem, penTick);
+		::MoveToEx(mem, 25, 34, NULL);
+		::LineTo(mem, 30, 39);
+		::LineTo(mem, 39, 28);
+		::SelectObject(mem, oldTick);
+		::DeleteObject(penTick);
+		// 文字
+		HFONT font = ::CreateFontW(-20, 0, 0, 0, FW_MEDIUM, 0, 0, 0,
+			DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+			CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei");
+		HGDIOBJ oldFont = ::SelectObject(mem, font);
+		::SetBkMode(mem, TRANSPARENT);
+		::SetTextColor(mem, RGB(245, 248, 252));
+		RECT tr = { 56, 0, rc.right - 8, rc.bottom };
+		::DrawTextW(mem, c ? c->text.c_str() : L"防屏录成功", -1, &tr,
+			DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+		::SelectObject(mem, oldFont);
+		::DeleteObject(font);
+		::BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+		::SelectObject(mem, oldPen); ::DeleteObject(pen);
+		::SelectObject(mem, oldBr); ::DeleteObject(brBg);
+		::SelectObject(mem, oldBm); ::DeleteObject(bm);
+		::DeleteDC(mem);
+		::EndPaint(h, &ps);
+		return 0;
 	}
-	if (fnSDA && hWnd) {
-		// ★ 修正：注释原意即 WDA_EXCLUDEFROMCAPTURE，旧代码误传 1（WDA_MONITOR，
-		//   对 OBS/Game Bar 等 WGC 采集无效）；旧系统设 0x11 失败时回退 WDA_MONITOR。
-		if (!fnSDA(hWnd, 0x11))  // WDA_EXCLUDEFROMCAPTURE
-			fnSDA(hWnd, 1);      // 回退 WDA_MONITOR
+	case WM_DESTROY:
+		::KillTimer(h, 1);
+		if (c) { ::SetWindowLongPtrW(h, GWLP_USERDATA, 0); delete c; }
+		return 0;
 	}
+	return ::DefWindowProcW(h, m, w, l);
+}
+
+static void ShowAntiCaptureToast(const wchar_t* text = L"防屏录成功") {
+	static bool s_reg = false;
+	HINSTANCE inst = ::GetModuleHandleW(NULL);
+	if (!s_reg) {
+		WNDCLASSEXW wc = {};
+		wc.cbSize = sizeof(wc);
+		wc.lpfnWndProc = ToastWndProc;
+		wc.hInstance = inst;
+		wc.hCursor = ::LoadCursorW(NULL, IDC_ARROW);
+		wc.hbrBackground = nullptr;
+		wc.lpszClassName = kJyuToastClass;
+		if (!::RegisterClassExW(&wc)) return;
+		s_reg = true;
+	}
+	// 旧 Toast 未消失时先销毁，避免叠层
+	HWND old = ::FindWindowW(kJyuToastClass, NULL);
+	if (old) ::DestroyWindow(old);
+
+	const int w = 260, h = 68;
+	int sw = ::GetSystemMetrics(SM_CXSCREEN);
+	int sh = ::GetSystemMetrics(SM_CYSCREEN);
+	int x = (sw - w) / 2;
+	int y = sh - h - 120;
+	if (y < 0) y = (sh - h) / 2;
+
+	ToastCtx* c = new ToastCtx();
+	c->text = text ? text : L"防屏录成功";
+	HWND hToast = ::CreateWindowExW(
+		WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+		kJyuToastClass, L"", WS_POPUP,
+		x, y, w, h, NULL, NULL, inst, NULL);
+	if (!hToast) { delete c; return; }
+	::SetWindowLongPtrW(hToast, GWLP_USERDATA, (LONG_PTR)c);
+	HRGN rgn = ::CreateRoundRectRgn(0, 0, w + 1, h + 1, 18, 18);
+	if (rgn) ::SetWindowRgn(hToast, rgn, TRUE);  // 系统接管 rgn，勿 DeleteObject
+	::SetLayeredWindowAttributes(hToast, 0, 0, LWA_ALPHA);
+	::SetWindowPos(hToast, HWND_TOPMOST, 0, 0, 0, 0,
+		SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	::SetTimer(hToast, 1, 30, NULL);
+	::InvalidateRect(hToast, NULL, TRUE);
+}
+
+bool FloatingWindow::ApplyAntiCapture(HWND hWnd) {
+	return SetAntiCapture(hWnd);
 }
 
 // ── 是否本进程窗口 ───────────────────────────────────
@@ -448,7 +579,8 @@ LRESULT FloatingWindow::OnPickOverlayMessage(HWND hWnd, UINT msg, WPARAM wParam,
 		ExitPickMode();
 
 		if (hwnd && !IsOwnWindow(hwnd)) {
-			ApplyAntiCapture(hwnd);
+			// 拾取模式：用户主动点击目标窗口，成功才显示「防屏录成功」
+			if (ApplyAntiCapture(hwnd)) ShowAntiCaptureToast();
 			// 恢复主窗口（如果之前被最小化了）
 			if (m_hMainWnd && ::IsWindow(m_hMainWnd)) {
 				if (::IsIconic(m_hMainWnd)) {
@@ -643,10 +775,12 @@ void FloatingWindow::ShowContextMenu(HWND hWnd) {
 }
 
 // ═════════════════════════════════════════════════════
-// ★ 窗口列表对话框（艺术增强版）
+// ★ 可前台窗口选择器（任务视图式缩略图卡片）
+//    只列出「可成为前台窗口」的候选（等价 Alt+Tab 列表），
+//    以并排缩略图卡片展示，蓝色圆角框高亮，点击即屏蔽。
 // ═════════════════════════════════════════════════════
 
-// ★ 渐变背景绘制（GDI GradientFill 线性渐变）
+// 渐变背景绘制：前半段「全屏透明覆盖拾取模式」仍在使用，定义随旧列表对话框一并迁移至此
 static void DrawGradientBg(HDC hdc, const RECT& rc,
 	COLORREF topColor, COLORREF bottomColor) {
 	TRIVERTEX tv[2] = {
@@ -665,48 +799,381 @@ static void DrawGradientBg(HDC hdc, const RECT& rc,
 	::GradientFill(hdc, tv, 2, &gr, 1, GRADIENT_FILL_RECT_V);
 }
 
-struct WndListDlg {
-	HWND hDlg = nullptr;
-	HWND hList = nullptr;
-	bool selected = false;
-	HWND selectedHwnd = nullptr;
-	int W = 520, H = 520;  // ★ 调高：从 480×400 → 520×520
+// DWM 缩略图 API 自包含声明：动态加载 dwmapi.dll，避免新增链接依赖
+typedef ULONG_PTR JY_HTHUMBNAIL;
+struct JY_DWM_THUMBNAIL_PROPERTIES {
+	DWORD dwFlags;
+	RECT  rcDestination;
+	RECT  rcSource;
+	BYTE  opacity;
+	BOOL  fVisible;
+	BOOL  fSourceClientAreaOnly;
+};
+#define JY_DWM_TNP_RECTDESTINATION       0x00000001
+#define JY_DWM_TNP_OPACITY               0x00000004
+#define JY_DWM_TNP_VISIBLE               0x00000008
+#define JY_DWM_TNP_SOURCECLIENTAREAONLY  0x00000010
+#define JY_DWMWA_CLOAKED                 14
+
+typedef HRESULT(WINAPI* PFN_DwmRegisterThumbnail)(HWND, HWND, JY_HTHUMBNAIL*);
+typedef HRESULT(WINAPI* PFN_DwmUpdateThumbnailProperties)(JY_HTHUMBNAIL, const JY_DWM_THUMBNAIL_PROPERTIES*);
+typedef HRESULT(WINAPI* PFN_DwmUnregisterThumbnail)(JY_HTHUMBNAIL);
+typedef HRESULT(WINAPI* PFN_DwmGetWindowAttribute)(HWND, DWORD, PVOID, DWORD);
+
+static PFN_DwmRegisterThumbnail         g_fnDwmRegister   = nullptr;
+static PFN_DwmUpdateThumbnailProperties g_fnDwmUpdate     = nullptr;
+static PFN_DwmUnregisterThumbnail       g_fnDwmUnregister = nullptr;
+static PFN_DwmGetWindowAttribute        g_fnDwmGetAttr    = nullptr;
+
+static void EnsureDwmFuncs() {
+	static bool s_tried = false;
+	if (s_tried) return;
+	s_tried = true;
+	HMODULE h = ::LoadLibraryW(L"dwmapi.dll");
+	if (!h) return;
+	g_fnDwmRegister = (PFN_DwmRegisterThumbnail)::GetProcAddress(h, "DwmRegisterThumbnail");
+	g_fnDwmUpdate = (PFN_DwmUpdateThumbnailProperties)::GetProcAddress(h, "DwmUpdateThumbnailProperties");
+	g_fnDwmUnregister = (PFN_DwmUnregisterThumbnail)::GetProcAddress(h, "DwmUnregisterThumbnail");
+	g_fnDwmGetAttr = (PFN_DwmGetWindowAttribute)::GetProcAddress(h, "DwmGetWindowAttribute");
+	// 有意不 FreeLibrary：函数指针生命周期与进程一致
+}
+
+struct PickItem {
+	HWND hwnd = nullptr;
+	std::wstring title;
+	std::wstring proc;
+	JY_HTHUMBNAIL thumb = 0;
+	HBITMAP bmpFallback = nullptr;
+	RECT card = {};
+	RECT preview = {};
 };
 
-static LRESULT CALLBACK WndListProc(HWND h, UINT m, WPARAM w, LPARAM l);  // 前置声明
+struct PickerCtx {
+	HWND hWnd = nullptr;
+	HINSTANCE hInst = nullptr;
+	std::vector<PickItem> items;
+	int hover = 0;
+	int chosen = -1;
+	bool applied = false;   // 目标窗口是否已成功设置防屏录
+};
 
-static BOOL CALLBACK EnumVisibleWnds(HWND hwnd, LPARAM lParam) {
-	auto* dlg = (WndListDlg*)lParam;
-	if (!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) return TRUE;
-	DWORD pid = 0; ::GetWindowThreadProcessId(hwnd, &pid);
-	if (pid == ::GetCurrentProcessId()) return TRUE;
-
-	wchar_t title[256] = {};
-	::GetWindowTextW(hwnd, title, 256);
-	if (!title[0]) return TRUE;
-
-	wchar_t procName[MAX_PATH] = L"";
+static std::wstring GetProcNameByPid(DWORD pid) {
+	std::wstring name;
 	HANDLE hSnap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 	if (hSnap != INVALID_HANDLE_VALUE) {
 		PROCESSENTRY32W pe = { sizeof(pe) };
 		if (::Process32FirstW(hSnap, &pe)) {
 			do {
-				if (pe.th32ProcessID == pid) {
-					wcscpy_s(procName, MAX_PATH, pe.szExeFile); break;
-				}
+				if (pe.th32ProcessID == pid) { name = pe.szExeFile; break; }
 			} while (::Process32NextW(hSnap, &pe));
 		}
 		::CloseHandle(hSnap);
 	}
+	return name;
+}
 
-	wchar_t display[512];
-	swprintf_s(display, L"%s  (%s)", title, procName);
-	int idx = (int)::SendMessageW(dlg->hList, LB_ADDSTRING, 0, (LPARAM)display);
-	if (idx != LB_ERR) ::SendMessageW(dlg->hList, LB_SETITEMDATA, idx, (LPARAM)hwnd);
+// 只保留「可成为前台」的窗口：可见、未最小化、顶层、无属主(或 APPWINDOW)、
+// 非 TOOLWINDOW / NOACTIVATE、非 DWM cloaked、有标题、尺寸合理、非本进程、非本工具覆盖窗。
+static BOOL CALLBACK EnumForegroundCandidates(HWND hwnd, LPARAM lParam) {
+	auto* items = (std::vector<PickItem>*)lParam;
+	if (!::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) return TRUE;
+	if (::GetAncestor(hwnd, GA_ROOT) != hwnd) return TRUE;
+
+	DWORD pid = 0;
+	::GetWindowThreadProcessId(hwnd, &pid);
+	if (pid == ::GetCurrentProcessId()) return TRUE;
+
+	LONG_PTR ex = ::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+	if (ex & WS_EX_NOACTIVATE) return TRUE;
+	if ((ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW)) return TRUE;
+	if (::GetWindow(hwnd, GW_OWNER) != NULL && !(ex & WS_EX_APPWINDOW)) return TRUE;
+
+	// UWP / 虚拟桌面后台窗口：DWMWA_CLOAKED 非 0 表示不可前台显示
+	if (g_fnDwmGetAttr) {
+		DWORD cloaked = 0;
+		if (SUCCEEDED(g_fnDwmGetAttr(hwnd, JY_DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
+			return TRUE;
+	}
+
+	wchar_t cls[64] = {};
+	::GetClassNameW(hwnd, cls, 64);
+	if (!wcscmp(cls, L"JyuPickOverlay") || !wcscmp(cls, L"JyuWndPicker") ||
+		!wcscmp(cls, L"JyuWndListPopup") || !wcscmp(cls, L"JyuFloatingWnd"))
+		return TRUE;
+
+	wchar_t title[256] = {};
+	::GetWindowTextW(hwnd, title, 256);
+	if (!title[0]) return TRUE;
+
+	RECT rc = {};
+	::GetWindowRect(hwnd, &rc);
+	if (rc.right - rc.left < 120 || rc.bottom - rc.top < 80) return TRUE;
+
+	PickItem it;
+	it.hwnd = hwnd;
+	it.title = title;
+	it.proc = GetProcNameByPid(pid);
+	items->push_back(it);
 	return TRUE;
 }
 
+// DWM 缩略图不可用或注册失败时，用 PrintWindow 抓一张图作为卡片预览
+static bool IsBitmapMostlyBlank(HBITMAP bm, int w, int h) {
+	HDC hdc = ::GetDC(NULL);
+	HDC mem = ::CreateCompatibleDC(hdc);
+	::ReleaseDC(NULL, hdc);
+	if (!mem) return true;
+	HGDIOBJ old = ::SelectObject(mem, bm);
+	int samples = 0, dark = 0;
+	for (int y = 1; y < 8; ++y) {
+		for (int x = 1; x < 8; ++x) {
+			COLORREF c = ::GetPixel(mem, w * x / 8, h * y / 8);
+			++samples;
+			if (GetRValue(c) < 12 && GetGValue(c) < 12 && GetBValue(c) < 12) ++dark;
+		}
+	}
+	::SelectObject(mem, old);
+	::DeleteDC(mem);
+	return samples > 0 && dark * 100 / samples >= 90;
+}
+
+static HBITMAP CaptureWindowBitmap(HWND hwnd) {
+	RECT rc = {};
+	::GetWindowRect(hwnd, &rc);
+	int w = rc.right - rc.left, h = rc.bottom - rc.top;
+	if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return nullptr;
+	HDC src = ::GetWindowDC(hwnd);
+	if (!src) return nullptr;
+	HDC mem = ::CreateCompatibleDC(src);
+	HBITMAP bm = ::CreateCompatibleBitmap(src, w, h);
+	HGDIOBJ old = ::SelectObject(mem, bm);
+	BOOL ok = ::PrintWindow(hwnd, mem, 0x00000002);  // PW_RENDERFULLCONTENT
+	if (!ok) ok = ::PrintWindow(hwnd, mem, 0);
+	::SelectObject(mem, old);
+	::DeleteDC(mem);
+	::ReleaseDC(hwnd, src);
+	if (!ok || IsBitmapMostlyBlank(bm, w, h)) {
+		::DeleteObject(bm);
+		return nullptr;
+	}
+	return bm;
+}
+
+static void LayoutCards(PickerCtx* ctx, int W, int H) {
+	int n = (int)ctx->items.size();
+	if (n <= 0) return;
+	int cols = n < 4 ? n : 4;
+	int rows = (n + cols - 1) / cols;
+	if (rows > 2) rows = 2;
+
+	int side = (int)(W * 0.06);
+	int availW = W - side * 2;
+	int gap = (int)(availW * 0.025);
+	int cw = (availW - gap * (cols - 1)) / cols;
+	int imgH = (int)(cw * 0.62);
+	int ch = imgH + 76;
+	int top = (int)(H * 0.20);
+	int vgap = 28;
+	if (rows == 2 && top + ch * 2 + vgap > H - 80)
+		top = (H - (ch * 2 + vgap)) / 2;
+
+	for (int i = 0; i < n && i < cols * rows; ++i) {
+		int r = i / cols, c = i % cols;
+		int x = side + c * (cw + gap);
+		int y = top + r * (ch + vgap);
+		ctx->items[i].card = { x, y, x + cw, y + ch };
+		ctx->items[i].preview = { x + 10, y + 10, x + cw - 10, y + 10 + imgH };
+	}
+}
+
+static void DrawPicker(HDC hdc, PickerCtx* ctx, int W, int H) {
+	HBRUSH bg = ::CreateSolidBrush(RGB(243, 244, 247));
+	RECT rc = { 0, 0, W, H };
+	::FillRect(hdc, &rc, bg);
+	::DeleteObject(bg);
+
+	HFONT fT = ::CreateFontW(26, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+		OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei");
+	HFONT fN = ::CreateFontW(17, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+		OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei");
+	HFONT fS = ::CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+		OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei");
+
+	::SetBkMode(hdc, TRANSPARENT);
+	HGDIOBJ oldF = ::SelectObject(hdc, fT);
+	::SetTextColor(hdc, RGB(30, 40, 60));
+	RECT rTitle = { 0, (int)(H * 0.075), W, (int)(H * 0.075) + 44 };
+	::DrawTextW(hdc, L"选择要屏蔽的窗口", -1, &rTitle, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+	::SelectObject(hdc, fS);
+	::SetTextColor(hdc, RGB(110, 120, 135));
+	RECT rSub = { 0, (int)(H * 0.075) + 46, W, (int)(H * 0.075) + 74 };
+	::DrawTextW(hdc, L"仅显示可前台切换的窗口 · 点击卡片或按 Enter 屏蔽 · Esc 取消",
+		-1, &rSub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+	for (int i = 0; i < (int)ctx->items.size(); ++i) {
+		auto& it = ctx->items[i];
+		RECT c = it.card;
+		if (c.right <= c.left) continue;
+		bool hot = (i == ctx->hover);
+
+		HBRUSH br = ::CreateSolidBrush(hot ? RGB(255, 255, 255) : RGB(250, 251, 253));
+		::FillRect(hdc, &c, br);
+		::DeleteObject(br);
+
+		// 无缩略图且无降级位图时给出占位提示
+		if (!it.thumb && !it.bmpFallback) {
+			HBRUSH ph = ::CreateSolidBrush(RGB(226, 230, 237));
+			::FillRect(hdc, &it.preview, ph);
+			::DeleteObject(ph);
+			::SetTextColor(hdc, RGB(120, 130, 145));
+			::SelectObject(hdc, fS);
+			::DrawTextW(hdc, L"窗口预览不可用", -1, &it.preview,
+				DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+		}
+		// DWM 缩略图注册失败时的降级位图
+		if (!it.thumb && it.bmpFallback) {
+			HDC mem = ::CreateCompatibleDC(hdc);
+			HGDIOBJ o = ::SelectObject(mem, it.bmpFallback);
+			BITMAP bi = {};
+			::GetObjectW(it.bmpFallback, sizeof(bi), &bi);
+			::SetStretchBltMode(hdc, HALFTONE);
+			::StretchBlt(hdc, it.preview.left, it.preview.top,
+				it.preview.right - it.preview.left, it.preview.bottom - it.preview.top,
+				mem, 0, 0, bi.bmWidth, bi.bmHeight, SRCCOPY);
+			::SelectObject(mem, o);
+			::DeleteDC(mem);
+		}
+
+		// 高亮蓝框画在卡片外圈（缩略图矩形之外），不会被 DWM 合成覆盖
+		HPEN pen = ::CreatePen(PS_SOLID, hot ? 4 : 2, hot ? RGB(0, 120, 215) : RGB(214, 219, 228));
+		HGDIOBJ op = ::SelectObject(hdc, pen);
+		HBRUSH nb = (HBRUSH)::GetStockObject(NULL_BRUSH);
+		HGDIOBJ ob = ::SelectObject(hdc, nb);
+		::RoundRect(hdc, c.left, c.top, c.right, c.bottom, 14, 14);
+		::SelectObject(hdc, ob);
+		::SelectObject(hdc, op);
+		::DeleteObject(pen);
+
+		RECT rTxt = { c.left + 12, it.preview.bottom + 6, c.right - 12, it.preview.bottom + 30 };
+		::SetTextColor(hdc, RGB(35, 45, 60));
+		::SelectObject(hdc, fN);
+		::DrawTextW(hdc, it.title.c_str(), -1, &rTxt,
+			DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+		RECT rProc = { c.left + 12, it.preview.bottom + 30, c.right - 12, it.preview.bottom + 54 };
+		::SetTextColor(hdc, RGB(120, 130, 145));
+		::SelectObject(hdc, fS);
+		::DrawTextW(hdc, it.proc.c_str(), -1, &rProc,
+			DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+	}
+
+	::SelectObject(hdc, oldF);
+	::DeleteObject(fT);
+	::DeleteObject(fN);
+	::DeleteObject(fS);
+}
+
+static int HitCard(PickerCtx* ctx, int x, int y) {
+	for (int i = 0; i < (int)ctx->items.size(); ++i) {
+		const RECT& r = ctx->items[i].card;
+		if (r.right <= r.left) continue;
+		if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return i;
+	}
+	return -1;
+}
+
+static LRESULT CALLBACK PickerWndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+	auto* ctx = (PickerCtx*)::GetWindowLongPtrW(h, GWLP_USERDATA);
+	if (!ctx) return ::DefWindowProcW(h, m, w, l);
+
+	switch (m) {
+	case WM_ERASEBKGND:
+		return 1;
+
+	case WM_PAINT: {
+		PAINTSTRUCT ps;
+		HDC hdc = ::BeginPaint(h, &ps);
+		RECT rc; ::GetClientRect(h, &rc);
+		HDC mem = ::CreateCompatibleDC(hdc);
+		HBITMAP bm = ::CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+		HGDIOBJ old = ::SelectObject(mem, bm);
+		DrawPicker(mem, ctx, rc.right, rc.bottom);
+		::BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+		::SelectObject(mem, old);
+		::DeleteObject(bm);
+		::DeleteDC(mem);
+		::EndPaint(h, &ps);
+		return 0;
+	}
+
+	case WM_MOUSEMOVE: {
+		int i = HitCard(ctx, (short)LOWORD(l), (short)HIWORD(l));
+		if (i >= 0 && i != ctx->hover) {
+			ctx->hover = i;
+			::InvalidateRect(h, NULL, FALSE);
+		}
+		return 0;
+	}
+
+	case WM_LBUTTONUP: {
+		int i = HitCard(ctx, (short)LOWORD(l), (short)HIWORD(l));
+		if (i >= 0) { ctx->chosen = i; ::DestroyWindow(h); }
+		return 0;
+	}
+
+	case WM_RBUTTONUP:
+		::DestroyWindow(h);
+		return 0;
+
+	case WM_KEYDOWN: {
+		int n = (int)ctx->items.size();
+		if (w == VK_ESCAPE) { ::DestroyWindow(h); return 0; }
+		if (n > 0) {
+			if (w == VK_LEFT || w == VK_UP || w == VK_TAB) {
+				ctx->hover = (ctx->hover - 1 + n) % n;
+				::InvalidateRect(h, NULL, FALSE);
+				return 0;
+			}
+			if (w == VK_RIGHT || w == VK_DOWN) {
+				ctx->hover = (ctx->hover + 1) % n;
+				::InvalidateRect(h, NULL, FALSE);
+				return 0;
+			}
+			if (w == VK_RETURN || w == VK_SPACE) {
+				ctx->chosen = ctx->hover;
+				::DestroyWindow(h);
+				return 0;
+			}
+		}
+		break;
+	}
+
+	case WM_CLOSE:
+		::DestroyWindow(h);
+		return 0;
+
+	case WM_DESTROY: {
+		for (auto& it : ctx->items) {
+			if (it.thumb && g_fnDwmUnregister) g_fnDwmUnregister(it.thumb);
+			it.thumb = 0;
+			if (it.bmpFallback) { ::DeleteObject(it.bmpFallback); it.bmpFallback = nullptr; }
+		}
+		if (ctx->chosen >= 0 && ctx->chosen < (int)ctx->items.size()) {
+			HWND target = ctx->items[ctx->chosen].hwnd;
+			// 统一走 SetAntiCapture：0x11 优先、1 回退，并复核实际生效值
+			ctx->applied = SetAntiCapture(target);
+		}
+		return 0;
+	}
+	}
+	return ::DefWindowProcW(h, m, w, l);
+}
+
 void FloatingWindow::ShowWindowListDialog() {
+	EnsureDwmFuncs();
+
+	// 创建覆盖窗口前先记录真正的前台窗口（覆盖窗口置前会改变 GetForegroundWindow）
+	HWND fgBefore = ::GetForegroundWindow();
+
 	static bool s_reg = false;
 	if (!s_reg) {
 		WNDCLASSEXW wc = {};
@@ -714,191 +1181,73 @@ void FloatingWindow::ShowWindowListDialog() {
 		wc.lpfnWndProc = ::DefWindowProcW;
 		wc.hInstance = m_hInst;
 		wc.hCursor = ::LoadCursorW(NULL, IDC_ARROW);
-		wc.hbrBackground = nullptr;  // ★ 自绘背景
-		wc.lpszClassName = L"JyuWndListPopup";
+		wc.hbrBackground = nullptr;
+		wc.lpszClassName = L"JyuWndPicker";
 		::RegisterClassExW(&wc);
 		s_reg = true;
 	}
 
-	const int WW = 520, WH = 520;  // ★ 调高：从 480×400
 	int sw = ::GetSystemMetrics(SM_CXSCREEN);
 	int sh = ::GetSystemMetrics(SM_CYSCREEN);
 
-	// ★ owner 设为 hidden owner：Windows owned 规则保证对话框始终在 owner 之上
-	WndListDlg dlg = {};
-	HWND hDlg = ::CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"JyuWndListPopup",
-		L"",  // ★ 标题栏自绘，去掉系统标题
-		WS_POPUP,  // ★ 去掉 WS_CAPTION/WS_SYSMENU，完全自绘
-		(sw - WW) / 2, (sh - WH) / 2, WW, WH,
-		m_hOwnerHidden, NULL, m_hInst, NULL);
-	if (!hDlg) return;
-
-	dlg.hDlg = hDlg;
-	::SetWindowLongPtrW(hDlg, GWLP_USERDATA, (LONG_PTR)&dlg);
-	::SetWindowLongPtrW(hDlg, GWLP_WNDPROC, (LONG_PTR)WndListProc);
-
-	// ★ 圆角窗口区域（R=20）
-	const int RADIUS = 20;
-	HRGN hRgn = ::CreateRoundRectRgn(0, 0, WW + 1, WH + 1, RADIUS, RADIUS);
-	::SetWindowRgn(hDlg, hRgn, TRUE);
-
-	// ListBox（位置适配新尺寸）
-	const int MARGIN = 16;
-	const int TITLE_H = 44;
-	const int BTN_H = 34;
-	dlg.hList = ::CreateWindowExW(0, L"LISTBOX", NULL,
-		WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-		MARGIN, TITLE_H + MARGIN, WW - MARGIN * 2, WH - TITLE_H - BTN_H - MARGIN * 3,
-		hDlg, (HMENU)1001, m_hInst, NULL);
-	::EnumWindows(EnumVisibleWnds, (LPARAM)&dlg);
-	if (::SendMessageW(dlg.hList, LB_GETCOUNT, 0, 0) > 0)
-		::SendMessageW(dlg.hList, LB_SETCURSEL, 0, 0);
-
-	// Buttons（适配新位置）
-	const int BTN_W = 80;
-	const int BTN_Y = WH - BTN_H - MARGIN;
-	::CreateWindowExW(0, L"BUTTON", L"\x786E\x5B9A",
-		WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-		WW - MARGIN - BTN_W * 2 - 10, BTN_Y, BTN_W, BTN_H, hDlg, (HMENU)1002, m_hInst, NULL);
-	::CreateWindowExW(0, L"BUTTON", L"\x53D6\x6D88",
-		WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-		WW - MARGIN - BTN_W, BTN_Y, BTN_W, BTN_H, hDlg, (HMENU)1003, m_hInst, NULL);
-
-	::ShowWindow(hDlg, SW_SHOW);
-	::SetForegroundWindow(hDlg);
-	::SetFocus(dlg.hList);
-
-	// 模态消息循环
-	MSG msg;
-	while (::IsWindow(hDlg) && ::GetMessageW(&msg, NULL, 0, 0)) {
-		if (!::IsDialogMessageW(hDlg, &msg)) {
-			::TranslateMessage(&msg);
-			::DispatchMessageW(&msg);
-		}
+	PickerCtx ctx;
+	ctx.hInst = m_hInst;
+	::EnumWindows(EnumForegroundCandidates, (LPARAM)&ctx.items);
+	if (ctx.items.empty()) {
+		::Beep(300, 300);
+		return;
 	}
-}
-
-// 对话框子类化过程（静态函数）
-static LRESULT CALLBACK WndListProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-	auto* pDlg = (WndListDlg*)::GetWindowLongPtrW(h, GWLP_USERDATA);
-
-	switch (m) {
-
-	case WM_ERASEBKGND:  // ★ 阻止系统擦除背景，用自绘
-		return 1;
-
-	case WM_PAINT: {
-		PAINTSTRUCT ps;
-		HDC hdc = ::BeginPaint(h, &ps);
-		if (!hdc) break;
-		RECT rc; ::GetClientRect(h, &rc);
-		int W = rc.right - rc.left, H = rc.bottom - rc.top;
-		const int R = 20;  // ★ 圆角半径（改大更明显）
-
-		// ★ 1. 建立圆角裁剪区（保证所有绘制都在圆角内）
-		HRGN hClip = ::CreateRoundRectRgn(0, 0, W + 1, H + 1, R, R);
-		::SelectClipRgn(hdc, hClip);
-
-		// ★ 2. 渐变背景：顶部淡蓝 → 底部深蓝
-		DrawGradientBg(hdc, rc, RGB(45, 85, 170), RGB(15, 35, 85));
-
-		// ★ 3. 标题栏渐变（更深的顶条）
-		const int TITLE_H = 44;
-		RECT rcTitle = { 0, 0, W, TITLE_H };
-		DrawGradientBg(hdc, rcTitle, RGB(30, 65, 140), RGB(18, 40, 100));
-
-		// ★ 4. 标题文字
-		::SetBkMode(hdc, TRANSPARENT);
-		::SetTextColor(hdc, RGB(255, 255, 255));
-		HFONT hFont = ::CreateFontW(18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-			DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-			DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei");
-		HFONT hOld = (HFONT)::SelectObject(hdc, hFont);
-		RECT rcTxt = { 20, 0, W - 60, TITLE_H };
-		::DrawTextW(hdc, L"选择要防屏录的窗口", -1, &rcTxt,
-			DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-		::SelectObject(hdc, hOld);
-		::DeleteObject(hFont);
-
-		// ★ 5. 关闭按钮 (X)
-		::SetTextColor(hdc, RGB(255, 180, 180));
-		HFONT hFont2 = ::CreateFontW(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-			DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-			DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-		HFONT hOld2 = (HFONT)::SelectObject(hdc, hFont2);
-		RECT rcX = { W - 32, 0, W - 4, TITLE_H };
-		::DrawTextW(hdc, L"✕", -1, &rcX, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-		::SelectObject(hdc, hOld2);
-		::DeleteObject(hFont2);
-
-		// ★ 6. 恢复裁剪区后画圆角边框（不然圆角外没东西）
-		::SelectClipRgn(hdc, NULL);
-
-		// ★ 7. 明确的圆角边框（外发光 + 内高光）
-		HPEN hPenGlow = ::CreatePen(PS_SOLID, 3, RGB(80, 130, 230));
-		HPEN hPenHighlight = ::CreatePen(PS_SOLID, 1, RGB(200, 220, 255));
-		HBRUSH hBrushNull = (HBRUSH)::GetStockObject(NULL_BRUSH);
-		HBRUSH hOldBrush = (HBRUSH)::SelectObject(hdc, hBrushNull);
-
-		::SelectObject(hdc, hPenGlow);
-		::RoundRect(hdc, 1, 1, W - 1, H - 1, R, R);
-		::SelectObject(hdc, hPenHighlight);
-		::RoundRect(hdc, 3, 3, W - 3, H - 3, R - 1, R - 1);
-
-		::SelectObject(hdc, hOldBrush);
-		::DeleteObject(hPenGlow);
-		::DeleteObject(hPenHighlight);
-
-		::DeleteObject(hClip);
-		::EndPaint(h, &ps);
-		break;
-	}
-
-	case WM_NCHITTEST: {  // ★ 标题栏可拖动 + 关闭按钮
-		POINT pt = { (short)LOWORD(l), (short)HIWORD(l) };
-		::ScreenToClient(h, &pt);
-		int W = pDlg ? pDlg->W : 520;
-		if (pt.y < 44) {
-			if (pt.x >= W - 32) return HTCLOSE;
-			return HTCAPTION;
-		}
-		return HTCLIENT;
-	}
-
-	case WM_COMMAND: {
-		switch (LOWORD(w)) {
-		case 1001:
-			if (HIWORD(w) == LBN_DBLCLK) goto do_select;
+	// 当前前台窗口排到首位，默认高亮它
+	for (size_t i = 1; i < ctx.items.size(); ++i) {
+		if (ctx.items[i].hwnd == fgBefore) {
+			std::swap(ctx.items[0], ctx.items[i]);
 			break;
-		case 1002:
-		do_select: {
-			int sel = (int)::SendMessageW(pDlg->hList, LB_GETCURSEL, 0, 0);
-			if (sel != LB_ERR) {
-				pDlg->selectedHwnd = (HWND)::SendMessageW(pDlg->hList, LB_GETITEMDATA, sel, 0);
-				pDlg->selected = true;
-			}
-			::DestroyWindow(h);
-			return 0;
 		}
-		case 1003:
-			::DestroyWindow(h); return 0;
-		}
-		break;
 	}
-	case WM_CLOSE:
-		::DestroyWindow(h); return 0;
-	case WM_DESTROY:
-		if (pDlg && pDlg->selected && pDlg->selectedHwnd) {
-			typedef BOOL(WINAPI* SDA_t)(HWND, DWORD);
-			static SDA_t fnSDA = nullptr;
-			if (!fnSDA) fnSDA = (SDA_t)::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "SetWindowDisplayAffinity");
-			if (fnSDA) {
-				// ★ 同 MainWindow::OnAntiCapturePicked：优先 WDA_EXCLUDEFROMCAPTURE（防 WGC/OBS 现代录屏），旧系统回退 WDA_MONITOR
-				if (!fnSDA(pDlg->selectedHwnd, 0x11))
-					fnSDA(pDlg->selectedHwnd, 1);
-			}
+	if (ctx.items.size() > 8) ctx.items.resize(8);  // 最多 4×2 张卡片
+	LayoutCards(&ctx, sw, sh);
+
+	HWND hOverlay = ::CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+		L"JyuWndPicker", L"", WS_POPUP | WS_VISIBLE,
+		0, 0, sw, sh, m_hOwnerHidden, NULL, m_hInst, NULL);
+	if (!hOverlay) return;
+	ctx.hWnd = hOverlay;
+	::SetWindowLongPtrW(hOverlay, GWLP_USERDATA, (LONG_PTR)&ctx);
+	::SetWindowLongPtrW(hOverlay, GWLP_WNDPROC, (LONG_PTR)PickerWndProc);
+
+	// 注册实时 DWM 缩略图；失败则 PrintWindow 降级位图；再失败仍有文字卡片可点选
+	for (auto& it : ctx.items) {
+		if (g_fnDwmRegister && SUCCEEDED(g_fnDwmRegister(hOverlay, it.hwnd, &it.thumb))) {
+			JY_DWM_THUMBNAIL_PROPERTIES p = {};
+			p.dwFlags = JY_DWM_TNP_RECTDESTINATION | JY_DWM_TNP_VISIBLE |
+				JY_DWM_TNP_OPACITY | JY_DWM_TNP_SOURCECLIENTAREAONLY;
+			p.rcDestination = it.preview;
+			p.opacity = 255;
+			p.fVisible = TRUE;
+			p.fSourceClientAreaOnly = FALSE;
+			g_fnDwmUpdate(it.thumb, &p);
+		} else {
+			it.thumb = 0;
+			it.bmpFallback = CaptureWindowBitmap(it.hwnd);
 		}
-		break;
 	}
-	return ::DefWindowProcW(h, m, w, l);
+
+	::ShowWindow(hOverlay, SW_SHOW);
+	::SetForegroundWindow(hOverlay);
+	::SetFocus(hOverlay);
+	::InvalidateRect(hOverlay, NULL, TRUE);
+
+	MSG msg;
+	while (::IsWindow(hOverlay) && ::GetMessageW(&msg, NULL, 0, 0)) {
+		::TranslateMessage(&msg);
+		::DispatchMessageW(&msg);
+	}
+
+	// 卡片选择器：仅当目标窗口真正生效时显示「防屏录成功」；取消/失败不显示
+	if (ctx.applied) {
+		ShowAntiCaptureToast();
+		::Beep(2400, 150);
+	} else {
+		::Beep(400, 120);
+	}
 }

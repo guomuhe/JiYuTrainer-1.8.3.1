@@ -86,6 +86,11 @@ namespace NTDExt
     
     // 隐藏/取消隐藏焦点窗口（防截图）
     bool ToggleForegroundWindowHide();
+
+    // 给任意窗口（含其它进程）应用 WDA：
+    // 本进程窗口直接 SetWindowDisplayAffinity；跨进程自动注入 JyuHideHook.dll 调用 RemoteSetAffinity。
+    // affinity 可取 WDA_NONE / WDA_MONITOR / WDA_EXCLUDEFROMCAPTURE。
+    bool ApplyWindowDisplayAffinityTo(HWND hwnd, DWORD affinity);
     
     // 杀焦点窗口所在进程
     bool KillForegroundProcess();

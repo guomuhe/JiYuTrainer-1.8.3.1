@@ -268,6 +268,102 @@ HMODULE hLocalDll = LoadLibraryExW(useDll.c_str(), nullptr, DONT_RESOLVE_DLL_REF
 
 **风险标注**：法律声明文案属对外法律文本，本轮依据公开 `LICENSE` 与仓库事实重写，未引入作者身份之外的信息；若项目方另有正式协议文本，应以其为准。`CompanyName`/`LegalCopyright` 由脱敏形态改为公开作者名，会改变 exe 版本资源中显示的公司名，如不希望展示可回退到 `.bak-v176` 的两行。遮挡感知判据依赖 `WDA_MONITOR` 与连续近黑区双重条件，若未来出现"整窗真未隐藏但存在大片黑色内容"的场景需复核。
 
+### 2.11 「对极域屏蔽特定窗口」功能的选择性回归（2027-01-01 16:43）
+
+**被测功能**：README「防屏录 / 反监视」——选择指定窗口禁止截屏/录屏（`SetWindowDisplayAffinity`）。实现链为注入 `JyuHideHook(64).dll` 后调用导出 `RemoteSetAffinity(hwnd, WDA_MONITOR)`，使极域教师端 GDI BitBlt 抓屏时该窗口变黑；入口为悬浮窗/主窗口的「防屏录拾取」（`FloatingWindow.cpp`、`MainWindow::OnAntiCapturePicked`）与 `NTDExt.cpp::ApplyWindowDisplayAffinity`。此前 `inctest`/`fulltest`/`regress_fulltest32.py` 只验证「单个窗口被隐藏」，未验证**选择性**（其它窗口是否仍可见）。
+
+**测试设计**（`lab/test_shield_specific_window.py`，复用 `mock_teacher.py` 辅助函数，不改动用户原模拟脚本）：同时启动两个互不重叠的靶窗口 A=`target32.exe`(32 位)、B=`target64.exe`(64 位)，各自 600×400；基线 → 只对 A 注入设 `WDA_MONITOR`（10 帧教师端抓屏）→ 恢复 A → 反向只对 B 注入（10 帧）→ 恢复 B。判据以靶窗口纯绿 `RGB(0,255,0)` 的**绿色占比**判定可见、`近黑占比` 判定屏蔽生效，二者皆低则标 `occluded/ambiguous/invalid` 并从判据排除。
+
+**最终结论：15/15 判据全部 PASS，`passed=True`，0 污染帧 / 0 不确定帧 / 0 无效帧，10/10 有效帧覆盖全部四组判据。**
+
+| 阶段 | A（32 位） | B（64 位） |
+|---|---|---|
+| 基线 | `WDA_NONE`，绿 0.8853 / 黑 0.0002 | `WDA_NONE`，绿 0.8853 / 黑 0.0002 |
+| 只屏蔽 A | **`WDA_MONITOR`，绿 0.0 / 黑 0.9623 → hidden** | `WDA_NONE`，绿 0.8853 → visible |
+| 恢复 A | `WDA_NONE`，绿 0.8853 → visible | 不变 |
+| 只屏蔽 B | `WDA_NONE`，绿 0.8853 → visible | **`WDA_MONITOR`，绿 0.0 / 黑 0.9623 → hidden** |
+| 恢复 B | 不变 | `WDA_NONE`，绿 0.8853 → visible |
+
+双向对照证明**屏蔽精确到指定 HWND、不波及同屏其它窗口，且可通过 `affinity=0` 完整恢复**；32 位与 64 位两条注入链（`inject_test.exe`+`JyuHideHook.dll` / `inject_test64.exe`+`JyuHideHook64.dll`）均返回 0 成功。
+
+**排错过程（三轮失败均为测试夹具问题，非功能缺陷）**：
+1. 首轮用 `capture_round` 的整窗黑占比出现「黑/白帧跳变」，截图显示抓到 WorkBuddy 白色界面；归因于**脚本未调用 `set_dpi_aware()`**，在 2880×1800 物理屏 + DPI 虚拟化下 `GetWindowRect` 与 `mss` 抓屏坐标系错配，裁剪命中了错误区域。
+2. 增加每帧 `SetWindowPos(HWND_TOPMOST)` 争夺 z-order 后，出现 `OpenProcess 失败 87`、窗口矩形退化、句柄失效；该 ctypes 调用已停用。
+3. `lab/diag_target_lifetime.py` 生命周期诊断（`test-shield-diag.txt`）显示：注入后进程与窗口**始终存活**（`isWindow=True`、`wda=1` 持续 8~10 秒），但窗口 rect 被外力从 `(500,500,1700,1300)` 逐步移动到 `(-10,922,1190,1722)`；因此改为**每帧重新 `MoveWindow` 固定位置**并统一 DPI 感知后，判据完全稳定。
+
+**产物**：脚本 `lab/test_shield_specific_window.py`、诊断 `lab/diag_target_lifetime.py`、控制台记录 `test-shield-window.txt` / `test-shield-diag.txt`、截图与 `result.json` 位于 `D:\code\JiYuTrainer-mock-teacher\shots\shield_20270101_164350\`。
+
+**风险标注**：本轮用独立注入器 `inject_test(64).exe` 等价 Alt+H 注入链，**未走主程序 UI 的「防屏录拾取」交互路径**（拾取需鼠标点击，无法在无人值守脚本中覆盖）；`WDA_EXCLUDEFROMCAPTURE(0x11)` 针对 WGC/OBS 现代录屏的路径未验证；判据依赖 DPI 感知与每帧固定窗口位置，换机重跑需先确认屏幕缩放与几何。此外 `JyuHideHook.cpp::ApplySettings()` 默认 `enableTopMost=FALSE` 会把靶窗口设为 `HWND_NOTOPMOST`，在真实环境中叠加其它 TopMost 窗口时仍可能出现抓屏遮挡污染（与 2.6/2.10 节同源），属判据环境的固有局限。
+
+### 2.12 窗口选择器改为「仅可前台窗口 + 缩略图卡片」（2027-01-01 16:51）
+
+**需求**：把「用户可选的屏蔽程序」改为只显示那些可前台切换的窗口，并以截图所示的任务视图式卡片让用户点选。
+
+**改动位置**：`JiYuTrainer/FloatingWindow.cpp` 的 `ShowWindowListDialog()`（悬浮窗菜单「防屏录拾取...」→ `case 8`），整段替换原 `EnumVisibleWnds` + `WndListDlg` + ListBox 对话框；`FloatingWindow.h` 注释与 `README.md` 功能表同步。原 `DrawGradientBg()` 定义随旧段删除后由前半段 `OnPickOverlayMessage` 仍需使用，已迁回新段开头，否则链接报 `undefined reference`（首轮构建复现并修复）。
+
+**候选收窄判据**（`EnumForegroundCandidates`，等价 Alt+Tab 列表）：可见、未最小化、`GetAncestor(GA_ROOT)==hwnd`、非本进程、有标题、尺寸 ≥120×80；排除 `WS_EX_NOACTIVATE`、`WS_EX_TOOLWINDOW`（除非 `WS_EX_APPWINDOW`）、有属主 owned 弹窗、`DWMWA_CLOAKED` 非 0 的 UWP/虚拟桌面后台窗口，以及本工具自身 `JyuPickOverlay` / `JyuWndPicker` / `JyuWndListPopup` / `JyuFloatingWnd`。当前前台窗口排到首位并默认高亮；最多 8 张卡片（4 列×2 行）。
+
+**界面实现**：全屏 `WS_EX_TOPMOST|WS_EX_TOOLWINDOW` 弹出窗（类名 `JyuWndPicker`），浅灰背景自绘 + 双缓冲；卡片为缩略图 + 标题 + 进程名，蓝色圆角框高亮 hover/键盘选中项（`WM_MOUSEMOVE`、方向键/Tab、Enter/Space、Esc/右键取消、左键点击即选）。缩略图优先用 **DWM 实时缩略图**（`DwmRegisterThumbnail` / `DwmUpdateThumbnailProperties` / `DwmUnregisterThumbnail`），**动态加载 `dwmapi.dll`** 自包含声明，避免改 CMake 链接；注册失败降级 `PrintWindow(PW_RENDERFULLCONTENT)` 位图，并对近乎全黑的抓取结果判废；再失败仍保留「窗口预览不可用」文字卡片，保证选择功能不失效。选中后在 `WM_DESTROY` 中先注销全部缩略图、释放位图，再对目标 HWND 调用 `SetWindowDisplayAffinity`（0x11 优先，回退 1）。
+
+**验证**：
+- `cmake --build build32 -j4` 0 error（`build-picker.txt`），`build32/bin/JiYuTrainer.exe` = 6,372,864 B；二进制含 `JyuWndPicker`、四个 `Dwm*` 与 `PrintWindow` ASCII 名，以及「选择要屏蔽的窗口」「仅显示可前台切换的窗口」「窗口预览不可用」等 UTF-16 文案。
+- `lab/verify_picker_filter.py` 复刻新旧判据对比（`test-picker-filter.txt`）：旧判据 **7 个**（含 `[IslandWindow] 单击以执行`、`[Windows.UI.Core.CoreWindow] 设置 / Windows 输入体验`、`[Progman] Program Manager`），新判据 **2 个**（`[OpusApp] 六年级语文...docx - Word`、`[CabinetWClass] 语文卷子 - 文件资源管理器`）；**前台 Word 在新列表中且为默认高亮**，被过滤 5 个均为工具/系统/cloaked 窗口。
+
+**风险标注**：① 该验证为 Python 复刻判据，未在主进程内直接调用 C++ 枚举；UI 弹出与鼠标点选需用户手动触发菜单项验证（自动化执行 exe 曾被会话安全中心拦截，本轮未重试）。② DWM 缩略图依赖 DWM 合成与 `dwmapi.dll`，Win7 或 DWM 不可用场景会走 `PrintWindow` 降级，硬件加速窗口预览可能为空白，但卡片仍可点选。③ 缩略图 `rcDestination` 使用覆盖窗口客户区坐标，在 32 位主程序未声明 DPI 感知 + 高 DPI 缩放下可能存在缩放错位，需真机确认。④ 最多展示 8 个候选，超出按枚举顺序截断；旧 ListBox 对话框已移除，备份见 `JiYuTrainer/FloatingWindow.cpp.bak-wndlist`。⑤ `Release/JiYuTrainer.exe` 本轮**未同步**（仍是上一次发布产物），如需发布需另行构建/同步。
+
+### 2.13 防屏录成功后显示「防屏录成功」提示（2027-01-01 17:30）
+
+**需求**：在防屏录（屏蔽指定窗口）完成后显示文字反馈「防屏录成功」。原有反馈仅为 `::Beep(2400, 150)` 成功音，无可视化文字，且 `WM_DESTROY` 中**无论 `SetWindowDisplayAffinity` 是否成功都发成功音**，语义不准确。
+
+**改动位置**：`JiYuTrainer/FloatingWindow.cpp`、`JiYuTrainer/FloatingWindow.h`。
+
+**① 统一生效判定**：新增自由函数 `static bool SetAntiCapture(HWND)`，动态取 `SetWindowDisplayAffinity` / `GetWindowDisplayAffinity`；`0x11 (WDA_EXCLUDEFROMCAPTURE)` 优先、失败回退 `1 (WDA_MONITOR)`，再用 `GetWindowDisplayAffinity` **复核实际生效值**为 0x11 或 1 才返回 true。`FloatingWindow::ApplyAntiCapture(HWND)` 由 `void` 改为 `bool`，作为该函数的薄封装（头文件声明同步）。
+
+**② 无阻塞 Toast**：新增 `JyuAntiCaptureToast` 窗口类与 `ShowAntiCaptureToast()`，260×68 深色圆角卡片 + 绿色对勾 + 白色「防屏录成功」（`Microsoft YaHei`），`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED`，**不抢焦点、不阻塞消息循环**；`LWA_ALPHA` 分层透明度实现约 180ms 淡入 → 1400ms 停留 → 280ms 淡出后自毁（总约 1.9s），`WM_DESTROY` 释放 `ToastCtx` 并 `KillTimer`；重复触发时 `FindWindowW` 先销毁旧 Toast 避免叠层。未新增 CMake 链接依赖。
+
+**③ 只在用户主动且真正成功的路径显示**：
+| 调用点 | 场景 | 是否提示 |
+|---|---|---|
+| `Create()` 中 `ApplyAntiCapture(m_hWnd)` | 初始化，给自身悬浮窗设防屏录 | ❌ |
+| `WM_TIMER` 每 400ms `ApplyAntiCapture(hWnd)` | 自身悬浮窗防屏录状态自检 | ❌ |
+| `OnPickOverlayMessage` 左键点击 `ApplyAntiCapture(hwnd)` | 用户主动拾取外部窗口 | ✅ 返回 true 才提示 |
+| `PickerWndProc::WM_DESTROY` → `WM_DESTROY` 后 `ShowWindowListDialog()` 循环结束 | 用户在卡片选择器选中窗口 | ✅ `ctx.applied` 为 true 才提示 |
+
+`PickerCtx` 新增 `bool applied`；`WM_DESTROY` 里改为调用 `SetAntiCapture(target)` 写回该字段，成功音/失败音与 Toast 统一移到 `ShowWindowListDialog()` 的 `GetMessageW` 循环结束后发出（`ctx.applied` → Toast + `Beep(2400,150)`；否则 `Beep(400,120)`）。这样避免在窗口销毁回调中创建窗口，且卡片选择器自身消息循环退出后由主循环分发 Toast 的 `WM_TIMER`。
+
+**验证**：`cmake --build build32 -j4` **0 error / 0 warning（本文件）**（`build-toast.txt`），`build32/bin/JiYuTrainer.exe` = 6,375,936 B；二进制含 `GetWindowDisplayAffinity`、`SetWindowDisplayAffinity` ASCII 名，以及 `JyuAntiCaptureToast`、「防屏录成功」、`Microsoft YaHei` 的 UTF-16 字符串。静态核验 4 个 `ApplyAntiCapture`/`SetAntiCapture` 调用点，确认初始化与 400ms 定时器路径不会触发提示。
+
+**风险标注**：① Toast 的 `WM_TIMER` 依赖主消息循环 `DispatchMessageW`；若主循环使用非标准泵或长时间阻塞，淡出与自毁会延后。② Toast 为 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`，且 `EnumForegroundCandidates` 已排除 `NOACTIVATE`/`TOOLWINDOW`/同进程窗口，不会污染候选列表或抢夺前台。③ 位置取 `SM_CXSCREEN/SM_CYSCREEN` 底部居中上方 120px，32 位主程序未声明 DPI 感知，高 DPI 缩放下为虚拟化坐标（与窗口枚举同一坐标系，无错配）。④ `GetWindowDisplayAffinity` 复核在极少数受保护/跨完整性级别窗口上可能返回失败，此时即便 `SetWindowDisplayAffinity` 成功也不提示，属保守判定。⑤ UI 弹出效果需用户手动触发菜单验证；`Release/JiYuTrainer.exe` **未同步**。
+
+### 2.14 「防屏录成功」模拟测试与跨进程阻断性缺陷修复（2027-01-01 18:10）
+
+**背景**：对 2.13 节新增的成功提示做模拟测试并回答「是否成功」。测试不直接执行主程序 exe（历史上被会话安全中心拦截），采用同 API 链路的独立复刻脚本 `lab/sim_toast_test.py`（复用 `mock_teacher.py` 辅助函数与 `target32.exe` 真实窗口），并以截图 `out/toast_sim_screen.png` 核验渲染。
+
+**① 模拟层结论：13/13 判据通过**。复刻 `SetAntiCapture` 判定、`JyuAntiCaptureToast` 窗口与淡入/停留/淡出自毁时序，验证：本进程窗口设置 0x11/1 均生效并经 `GetWindowDisplayAffinity` 复核；Toast 为 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`，不进入 2.12 节的「仅可前台窗口」候选列表；不抢焦点、不阻塞消息循环；截图确认「防屏录成功」白字与绿色对勾正确渲染。
+
+**② 发现阻断性缺陷（本轮核心）**：定向实验证实 `SetWindowDisplayAffinity` **只能由窗口所属进程调用**。对外部进程窗口调用返回 `ret=False, GetLastError=5 (ERROR_ACCESS_DENIED)`；对本进程窗口则 0x11 与 1 均成功。2.13 节的 `SetAntiCapture()` 与 2.12 节卡片选择器都在主进程内直接对**外部窗口**调用该 API，因此**必然失败**——既不会显示「防屏录成功」，目标窗口也实际未被屏蔽。此前 2.12/2.13 的验证均为 Python 判据复刻与二进制字符串核验，未覆盖真实跨进程调用，故未暴露此问题。
+
+**③ 修复**：项目原有正确实现在 `NTDExt.cpp::ApplyWindowDisplayAffinity(HWND, DWORD)`——本进程窗口直接调用 `SetWindowDisplayAffinity`，跨进程则注入 `JyuHideHook.dll` 并在目标进程内调用 `RemoteSetAffinity`（`inject::InjectAndCall` 的 `PlanInjection` 已含 32/64 位匹配与 `JyuInject64.exe` 委托）。本次将其暴露为 `NTDExt::ApplyWindowDisplayAffinityTo(HWND, DWORD)`（`NTDExt.h` 新增声明），并把 `FloatingWindow.cpp::SetAntiCapture()` 改为：
+```cpp
+static bool SetAntiCapture(HWND hWnd) {
+    if (!hWnd || !::IsWindow(hWnd)) return false;
+    // 极域 GDI BitBlt 抓屏只尊重 WDA_MONITOR，故优先 1；失败再试 0x11
+    if (NTDExt::ApplyWindowDisplayAffinityTo(hWnd, WDA_MONITOR)) return true;
+    if (NTDExt::ApplyWindowDisplayAffinityTo(hWnd, WDA_EXCLUDEFROMCAPTURE)) return true;
+    return false;
+}
+```
+优先级由 2.13 节的「0x11 优先」调整为「`WDA_MONITOR` 优先」，依据是模拟环境与极域教师端均使用 GDI BitBlt 抓屏，只尊重 `WDA_MONITOR`；调用点（拾取覆盖左键、卡片选择器选中）与 `ctx.applied`/Toast 触发条件不变。
+
+**④ 验证结果**
+- `cmake --build build32 -j4` **0 error**；因主程序 PID 28484 正在占用 `build32/bin/JiYuTrainer.exe`，链接报 `Permission denied`，遂临时改 `link.txt` 输出 `build32/bin/JiYuTrainer-toastfix.exe`（6,375,424 B，SHA256 前缀 `ce267240`）完成二进制级验证后已恢复构建配置。该二进制含 `JyuAntiCaptureToast`、「防屏录成功」、`JyuHideHook`、`RemoteSetAffinity`、`JyuInject64`。
+- 注入链实链路复测（`mock_teacher.py inctest --bits 32 --dll build32/bin/JyuHideHook.dll`）：**注入前** 亮度 159.66 / 黑占比 0.0 →「教师端能看到」；**注入后** 目标窗口 `WDA_MONITOR`、亮度 10.34 / 黑占比 **0.9512** →「教师端看不到」，结论「**通过：教师端看不到（注入链路有效）**」。
+- 首轮复测返回 `None` 的根因：残留靶进程 3460 处于最小化（`rect=-64000,-64000`、`IsIconic=1`），`find_window` 按标题匹配到它，抓屏 rect 无效；清理该测试夹具残留后复测即通过。**非功能缺陷**。
+
+**⑤ 是否成功（分层结论）**：模拟层「防屏录成功」提示的渲染、判定与触发条件**全部通过**；真实主程序路径的阻断性缺陷已定位、修复并经注入链路实链路验证生效，因此**修复后功能链路成立**。但当前运行的主程序仍是 17:31 的旧 Toast 版二进制（不含本轮修复），且 `Release/JiYuTrainer.exe` 仍是 14:35 发布版；`build32/bin/JiYuTrainer.exe` 同步尝试因 `WinError 32` 文件占用失败。**需用户退出主程序后重建并手动触发菜单验证 UI 弹出效果**，届时点击卡片应同时出现「防屏录成功」且目标窗口真实变黑。
+
+**风险标注**：① 2.13 节提及的 `GetWindowDisplayAffinity` 复核在修复版中已由注入链返回值（`exitCode==0`）替代，跨进程查询该 API 本身不可靠，故未保留二次查询。② `ApplyWindowDisplayAffinityTo` 跨进程注入依赖同目录 `JyuHideHook.dll`（64 位目标依赖 `JyuHideHook64.dll` 与 `JyuInject64.exe`），部署缺失时会记 `[hide]` 日志并返回 false、不弹提示。③ 注入会触发目标进程 `DllMain` 创建 `WorkerThread`，2.8 节的 `DONT_RESOLVE_DLL_REFERENCES` 修复仅作用于本地取导出偏移路径，本路径为正常远程加载、无需该标志。④ 真实 UI 交互与 64 位目标在本轮模拟环境未覆盖（32 位注入链与 `PlanInjection` 的 64 位委托已静态核验）。
+
 ## 3. 缺陷与风险清单（按优先级）
 
 ### P0 — 确定性崩溃 / 内核池破坏

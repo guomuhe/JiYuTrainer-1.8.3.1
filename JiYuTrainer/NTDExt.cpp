@@ -1180,6 +1180,12 @@ static bool ApplyWindowDisplayAffinity(HWND hwnd, DWORD affinity)
     return r.exitCode == 0;  // RemoteSetAffinity 返回 0 表示成功
 }
 
+// 公开包装：供 FloatingWindow 的「防屏录拾取 / 卡片选择器」对任意 HWND 使用
+bool ApplyWindowDisplayAffinityTo(HWND hwnd, DWORD affinity)
+{
+    return ApplyWindowDisplayAffinity(hwnd, affinity);
+}
+
 // 已由本程序隐藏的窗口（跨进程查询 WDA 不可靠，用本地记录兜底）
 static std::vector<HWND> g_hiddenWindows;
 
