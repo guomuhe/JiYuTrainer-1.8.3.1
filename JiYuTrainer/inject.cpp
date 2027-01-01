@@ -179,8 +179,12 @@ Result InjectAndCall(HWND hwnd,
     CloseHandle(hThread);
     VirtualFreeEx(hProcess, pRemoteMem, 0, MEM_RELEASE);
 
-    // Step 3: 本地 LoadLibrary 获取导出函数偏移
-    HMODULE hLocalDll = LoadLibraryW(useDll.c_str());
+    // Step 3: 本地加载 DLL 获取导出函数偏移（不执行 DllMain）。
+    // 必须用 DONT_RESOLVE_DLL_REFERENCES：JyuHideHook.dll 的 DllMain 会创建
+    // WorkerThread；若用 LoadLibraryW 执行 DllMain 后再 FreeLibrary 卸载，
+    // 该线程会在已释放代码区继续执行，触发 0xC0000005（执行不可执行地址）。
+    // 与 InjectAndConfigure 的 Step 3 保持一致。
+    HMODULE hLocalDll = LoadLibraryExW(useDll.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
     if (!hLocalDll) { result.error = L"本地加载 DLL 失败: " + useDll + L" err=" + WSTR(GetLastError()); CloseHandle(hProcess); return result; }
     FARPROC pfnLocal = GetProcAddress(hLocalDll, funcName);
     if (!pfnLocal) { result.error = L"找不到导出函数 " + AsciiToWide(funcName); FreeLibrary(hLocalDll); CloseHandle(hProcess); return result; }

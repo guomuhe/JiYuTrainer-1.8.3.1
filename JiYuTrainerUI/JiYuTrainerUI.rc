@@ -13,7 +13,7 @@
 #undef APSTUDIO_READONLY_SYMBOLS
 
 /////////////////////////////////////////////////////////////////////////////
-// ÖÐÎÄ(¼òÌå£¬ÖÐ¹ú) resources
+// ä¸­æ–‡(ç®€ä½“ï¼Œä¸­å›½) resources
 
 #if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_CHS)
 LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
@@ -125,10 +125,10 @@ IDR_MAINMENU MENU
 BEGIN
     POPUP "MAIN"
     BEGIN
-        MENUITEM "ÏÔÊ¾/Òþ²ØÖ÷½çÃæ",                    IDM_SHOWMAIN
-        MENUITEM "°ïÖú",                          IDM_HELP
+        MENUITEM "æ˜¾ç¤º/éšè—ä¸»ç•Œé¢",                    IDM_SHOWMAIN
+        MENUITEM "å¸®åŠ©",                          IDM_HELP
         MENUITEM SEPARATOR
-        MENUITEM "ÍË³öÈí¼þ",                        IDM_EXIT
+        MENUITEM "é€€å‡ºè½¯ä»¶",                        IDM_EXIT
     END
 END
 
@@ -141,53 +141,53 @@ END
 IDD_SETTINGS DIALOGEX 0, 0, 369, 251
 STYLE DS_SETFONT | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VSCROLL
 EXSTYLE WS_EX_APPWINDOW
-CAPTION "Èí¼þ¸ß¼¶²ÎÊýÅäÖÃ"
+CAPTION "è½¯ä»¶é«˜çº§å‚æ•°é…ç½®"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    DEFPUSHBUTTON   "È¡Ïû",IDCANCEL,319,230,43,14
-    LTEXT           "×¢£º²¿·ÖÅäÖÃÖ»ÓÐÖØÆôÈí¼þ²Å»áÉúÐ§\nÌáÊ¾£ºÔÚÆô¶¯±¾³ÌÐòÊ±°´×¡¡°ALT¡±¼ü£¬¿ÉÒÔ´ò¿ª±¾ÅäÖÃ¶Ô»°¿ò¡£",IDC_STATIC,7,225,220,19
-    PUSHBUTTON      "±£´æ",IDC_SAVE,275,230,40,14
+    DEFPUSHBUTTON   "å–æ¶ˆ",IDCANCEL,319,230,43,14
+    LTEXT           "æ³¨ï¼šéƒ¨åˆ†é…ç½®åªæœ‰é‡å¯è½¯ä»¶æ‰ä¼šç”Ÿæ•ˆ\næç¤ºï¼šåœ¨å¯åŠ¨æœ¬ç¨‹åºæ—¶æŒ‰ä½â€œALTâ€é”®ï¼Œå¯ä»¥æ‰“å¼€æœ¬é…ç½®å¯¹è¯æ¡†ã€‚",IDC_STATIC,7,225,220,19
+    PUSHBUTTON      "ä¿å­˜",IDC_SAVE,275,230,40,14
     CONTROL         "",IDC_TAB_SETTINGS,"SysTabControl32",0x0,7,6,355,218
 END
 
 IDD_BUGREPORT DIALOGEX 0, 0, 311, 176
 STYLE DS_SETFONT | DS_SETFOREGROUND | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_APPWINDOW
-CAPTION "ºÜ±§Ç¸, JiYuTrainer ±ÀÀ£ÁË..."
+CAPTION "å¾ˆæŠ±æ­‰, JiYuTrainer å´©æºƒäº†..."
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    DEFPUSHBUTTON   "·¢ËÍ´íÎó±¨¸æ°ïÖúÎÒÃÇ¸Ä½øÈí¼þ",IDOK,124,155,124,14
-    PUSHBUTTON      "²»·¢ËÍ",IDCANCEL,254,155,50,14
-    CONTROL         "ÖØÆô±¾Èí¼þ",IDC_REBOOT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,11,156,56,10
-    LTEXT           "·Ç³£±§Ç¸£¬JiYuTrainer Óöµ½ÁËÎÊÌâÐèÒª¹Ø±Õ",IDC_STATIC,17,17,150,8
+    DEFPUSHBUTTON   "å‘é€é”™è¯¯æŠ¥å‘Šå¸®åŠ©æˆ‘ä»¬æ”¹è¿›è½¯ä»¶",IDOK,124,155,124,14
+    PUSHBUTTON      "ä¸å‘é€",IDCANCEL,254,155,50,14
+    CONTROL         "é‡å¯æœ¬è½¯ä»¶",IDC_REBOOT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,11,156,56,10
+    LTEXT           "éžå¸¸æŠ±æ­‰ï¼ŒJiYuTrainer é‡åˆ°äº†é—®é¢˜éœ€è¦å…³é—­",IDC_STATIC,17,17,150,8
     EDITTEXT        IDC_BUGREPORT_CONTENT,7,60,297,84,ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | WS_VSCROLL
-    LTEXT           "³ÌÐòÒÑ¾­Éú³ÉÁËÒ»·Ý¹ØÓÚ´Ë´íÎóµÄÏêÏ¸±¨¸æ£¨²»°üº¬ÄúµÄ¸öÈËÐÅÏ¢£©£¬ÎÒÃÇÏ£ÍûÄúÄÜ½«´Ë±¨¸æ·¢ËÍ¸øÎÒÃÇ£¬ÕâÓÐÖúÓÚÎÒÃÇÐÞ¸´ÕâÐ©´íÎó£¬²¢Ìá¸ßÈí¼þµÄÎÈ¶¨ÐÔ¡£ÒÔÏÂÊÇ´íÎó±¨¸æµÄÏêÏ¸ÄÚÈÝ£º",IDC_STATIC,17,30,267,26
+    LTEXT           "ç¨‹åºå·²ç»ç”Ÿæˆäº†ä¸€ä»½å…³äºŽæ­¤é”™è¯¯çš„è¯¦ç»†æŠ¥å‘Šï¼ˆä¸åŒ…å«æ‚¨çš„ä¸ªäººä¿¡æ¯ï¼‰ï¼Œæˆ‘ä»¬å¸Œæœ›æ‚¨èƒ½å°†æ­¤æŠ¥å‘Šå‘é€ç»™æˆ‘ä»¬ï¼Œè¿™æœ‰åŠ©äºŽæˆ‘ä»¬ä¿®å¤è¿™äº›é”™è¯¯ï¼Œå¹¶æé«˜è½¯ä»¶çš„ç¨³å®šæ€§ã€‚ä»¥ä¸‹æ˜¯é”™è¯¯æŠ¥å‘Šçš„è¯¦ç»†å†…å®¹ï¼š",IDC_STATIC,17,30,267,26
 END
 
 IDD_SETTINGS_MORE DIALOGEX 0, 0, 350, 223
 STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD | WS_SYSMENU
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    CONTROL         "½ûÓÃÈí¼þÄÚºËÇý¶¯",IDC_CHECK_INI_11,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,23,80,10
-    CONTROL         "Çý¶¯²ã×ÔÎÒ±£»¤(32Î»ÏµÍ³ÓÐÐ§)",IDC_CHECK_INI_12,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,38,125,10
-    CONTROL         "Òþ²Ø¼«Óò¶Ë¿ØÖÆÊä³ö´°¿Ú",IDC_CHECK_INI_15,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,179,132,104,10
-    GROUPBOX        "±¾Èí¼þÇý¶¯(½öÔÚ32Î»ÏµÍ³ÓÐÐ§)",IDC_STATIC,7,7,160,74
-    CONTROL         "ÆôÓÃÑÏ¸ñ´°¿Ú¿ØÖÆÄ£Ê½",IDC_CHECK_INI_14,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,134,96,10
-    CONTROL         "²»¿ÍÆøÄ£Ê½",IDC_CHECK_INI_13,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,94,56,10
-    LTEXT           "ÊÇ·ñÆôÓÃ×Ô¶¯Ç¿ÖÆÇå³ýÄ£Ê½£¬¹´Ñ¡¸ÃÄ£Ê½»áÔÚ²Ù×÷Ê§°ÜÊ±Ö±½ÓÇå³ý¼«ÓòÓÐ¹Ø½ø³Ì£¬²»½¨ÒéÊ¹ÓÃ",IDC_STATIC,25,106,125,26,WS_DISABLED
-    LTEXT           "Ñ¡Ôñºó£¬ÆÁÄ»×óÉÏ½ÇµÄ¼«Óò¿ØÖÆÊä³ö´°¿Ú½«»áÒþ²Ø",IDC_STATIC,187,145,125,19,WS_DISABLED
-    LTEXT           "Çý¶¯¿ÉÄÜ²»ÊÊÓÃÓÚ½ÏÐÂµÄÏµÍ³\nÈç¹û³öÏÖÀ¶ÆÁµÈ¹ÊÕÏ£¬ÇëÔÚ´Ë½ûÓÃÇý¶¯",IDC_STATIC,23,55,139,18,WS_DISABLED
-    LTEXT           "¹´Ñ¡¸ÃÑ¡Ïî¿ÉÑÏ¸ñ¿ØÖÆ¼«Óò´°¿Ú£¬²»½ö½öÊÇÆÁÄ»¹ã²¥´°¿ÚºÍºÚÆÁ´°¿Ú£¬¼«ÓòµÄÆäËû´°¿ÚÒ²»á±»¿ØÖÆ",IDC_STATIC,25,146,125,28,WS_DISABLED
-    CONTROL         "Òþ²Ø±¾Èí¼þÈÎÎñÀ¸Í¼±ê",IDC_CHECK_INI_17,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,179,97,96,10
-    LTEXT           "Òþ²Ø±¾Èí¼þÈÎÎñÀ¸Í¼±êºó£¬ÄúÒÀÈ»¿ÉÒÔÊ¹ÓÃ¿ì½Ý¼üÏÔÊ¾»òÒþ²ØÖ÷´°¿Ú",IDC_STATIC,189,109,125,18,WS_DISABLED
+    CONTROL         "ç¦ç”¨è½¯ä»¶å†…æ ¸é©±åŠ¨",IDC_CHECK_INI_11,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,23,80,10
+    CONTROL         "é©±åŠ¨å±‚è‡ªæˆ‘ä¿æŠ¤(32ä½ç³»ç»Ÿæœ‰æ•ˆ)",IDC_CHECK_INI_12,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,38,125,10
+    CONTROL         "éšè—æžåŸŸç«¯æŽ§åˆ¶è¾“å‡ºçª—å£",IDC_CHECK_INI_15,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,179,132,104,10
+    GROUPBOX        "æœ¬è½¯ä»¶é©±åŠ¨(ä»…åœ¨32ä½ç³»ç»Ÿæœ‰æ•ˆ)",IDC_STATIC,7,7,160,74
+    CONTROL         "å¯ç”¨ä¸¥æ ¼çª—å£æŽ§åˆ¶æ¨¡å¼",IDC_CHECK_INI_14,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,134,96,10
+    CONTROL         "ä¸å®¢æ°”æ¨¡å¼",IDC_CHECK_INI_13,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,94,56,10
+    LTEXT           "æ˜¯å¦å¯ç”¨è‡ªåŠ¨å¼ºåˆ¶æ¸…é™¤æ¨¡å¼ï¼Œå‹¾é€‰è¯¥æ¨¡å¼ä¼šåœ¨æ“ä½œå¤±è´¥æ—¶ç›´æŽ¥æ¸…é™¤æžåŸŸæœ‰å…³è¿›ç¨‹ï¼Œä¸å»ºè®®ä½¿ç”¨",IDC_STATIC,25,106,125,26,WS_DISABLED
+    LTEXT           "é€‰æ‹©åŽï¼Œå±å¹•å·¦ä¸Šè§’çš„æžåŸŸæŽ§åˆ¶è¾“å‡ºçª—å£å°†ä¼šéšè—",IDC_STATIC,187,145,125,19,WS_DISABLED
+    LTEXT           "é©±åŠ¨å¯èƒ½ä¸é€‚ç”¨äºŽè¾ƒæ–°çš„ç³»ç»Ÿ\nå¦‚æžœå‡ºçŽ°è“å±ç­‰æ•…éšœï¼Œè¯·åœ¨æ­¤ç¦ç”¨é©±åŠ¨",IDC_STATIC,23,55,139,18,WS_DISABLED
+    LTEXT           "å‹¾é€‰è¯¥é€‰é¡¹å¯ä¸¥æ ¼æŽ§åˆ¶æžåŸŸçª—å£ï¼Œä¸ä»…ä»…æ˜¯å±å¹•å¹¿æ’­çª—å£å’Œé»‘å±çª—å£ï¼ŒæžåŸŸçš„å…¶ä»–çª—å£ä¹Ÿä¼šè¢«æŽ§åˆ¶",IDC_STATIC,25,146,125,28,WS_DISABLED
+    CONTROL         "éšè—æœ¬è½¯ä»¶ä»»åŠ¡æ å›¾æ ‡",IDC_CHECK_INI_17,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,179,97,96,10
+    LTEXT           "éšè—æœ¬è½¯ä»¶ä»»åŠ¡æ å›¾æ ‡åŽï¼Œæ‚¨ä¾ç„¶å¯ä»¥ä½¿ç”¨å¿«æ·é”®æ˜¾ç¤ºæˆ–éšè—ä¸»çª—å£",IDC_STATIC,189,109,125,18,WS_DISABLED
     CONTROL         "",IDC_HOTKEY_FK,"msctls_hotkey32",WS_BORDER | WS_TABSTOP,242,21,80,14
     CONTROL         "",IDC_HOTKEY_SHOWHIDE,"msctls_hotkey32",WS_BORDER | WS_TABSTOP,242,41,80,14
-    LTEXT           "½ô¼±È«ÆÁ¿ì½Ý¼ü",IDC_STATIC,182,24,57,8
-    RTEXT           "¿ìËÙÏÔÊ¾/Òþ²Ø´°¿Ú¿ì½Ý¼ü",IDC_STATIC,187,39,50,20
-    GROUPBOX        "¿ì½Ý¼ü",IDC_STATIC,172,7,171,74
-    GROUPBOX        "³ÌÐòÒþ²Ø",IDC_STATIC,172,82,171,87
-    GROUPBOX        "¼«Óò¸½¼Ó¿ØÖÆ",IDC_STATIC,7,81,160,96
-    LTEXT           "*ÐÞ¸Ä¿ì½Ý¼üÖØÆôÈí¼þºóÉúÐ§",IDC_STATIC,187,63,103,9,WS_DISABLED
+    LTEXT           "ç´§æ€¥å…¨å±å¿«æ·é”®",IDC_STATIC,182,24,57,8
+    RTEXT           "å¿«é€Ÿæ˜¾ç¤º/éšè—çª—å£å¿«æ·é”®",IDC_STATIC,187,39,50,20
+    GROUPBOX        "å¿«æ·é”®",IDC_STATIC,172,7,171,74
+    GROUPBOX        "ç¨‹åºéšè—",IDC_STATIC,172,82,171,87
+    GROUPBOX        "æžåŸŸé™„åŠ æŽ§åˆ¶",IDC_STATIC,7,81,160,96
+    LTEXT           "*ä¿®æ”¹å¿«æ·é”®é‡å¯è½¯ä»¶åŽç”Ÿæ•ˆ",IDC_STATIC,187,63,103,9,WS_DISABLED
 END
 
 IDD_SETTINGS_DEBUG DIALOGEX 0, 0, 351, 223
@@ -207,12 +207,12 @@ BEGIN
                     "Button",BS_AUTORADIOBUTTON | BS_MULTILINE,15,49,129,17
     EDITTEXT        IDC_CKINTERVAL,79,90,36,14,ES_AUTOHSCROLL
     LTEXT           "CKInterval (ms) :",IDC_STATIC,19,93,55,9
-    GROUPBOX        "½áÊø½ø³ÌÄ£Ê½",IDC_STATIC,7,7,155,69
-    GROUPBOX        "²¡¶¾×¢ÈëÄ£Ê½",IDC_STATIC,165,7,158,69
-    GROUPBOX        "¸ß¼¶³ÌÐòÅäÖÃ",IDC_STATIC,7,80,155,71
-    CONTROL         "ÆôÓÃ¿ØÖÆÆ÷",IDC_CHECK_INI_16,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,173,97,56,10
-    GROUPBOX        "×Ô¶¯¿ØÖÆÆ÷ÆôÍ£",IDC_STATIC,166,80,171,70
-    LTEXT           " £¨ÖØÒª£©\n¿ØÖÆÆ÷ºÍ¼ì²âÆ÷¸ºÔð¼ì²éºÍ¿ØÖÆ¼«Óò£¬Èç¹û¹Ø±Õ½«µ¼ÖÂ¼«ÓòÍÑÀë¿ØÖÆ»òÎÞ·¨¼ì²âµ½¼«ÓòµÄ²Ù×÷¡£²»½¨Òé¹Ø±Õ£¬½öµ÷ÊÔÊ±Ê¹ÓÃ",IDC_STATIC,183,110,148,36,WS_DISABLED
+    GROUPBOX        "ç»“æŸè¿›ç¨‹æ¨¡å¼",IDC_STATIC,7,7,155,69
+    GROUPBOX        "ç—…æ¯’æ³¨å…¥æ¨¡å¼",IDC_STATIC,165,7,158,69
+    GROUPBOX        "é«˜çº§ç¨‹åºé…ç½®",IDC_STATIC,7,80,155,71
+    CONTROL         "å¯ç”¨æŽ§åˆ¶å™¨",IDC_CHECK_INI_16,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,173,97,56,10
+    GROUPBOX        "è‡ªåŠ¨æŽ§åˆ¶å™¨å¯åœ",IDC_STATIC,166,80,171,70
+    LTEXT           " ï¼ˆé‡è¦ï¼‰\næŽ§åˆ¶å™¨å’Œæ£€æµ‹å™¨è´Ÿè´£æ£€æŸ¥å’ŒæŽ§åˆ¶æžåŸŸï¼Œå¦‚æžœå…³é—­å°†å¯¼è‡´æžåŸŸè„±ç¦»æŽ§åˆ¶æˆ–æ— æ³•æ£€æµ‹åˆ°æžåŸŸçš„æ“ä½œã€‚ä¸å»ºè®®å…³é—­ï¼Œä»…è°ƒè¯•æ—¶ä½¿ç”¨",IDC_STATIC,183,110,148,36,WS_DISABLED
 END
 
 
@@ -299,7 +299,7 @@ IDB_CLOSE               BITMAP                  "res\\close-small.bmp"
 
 IDB_HELP                BITMAP                  "res\\help-small.bmp"
 
-#endif    // ÖÐÎÄ(¼òÌå£¬ÖÐ¹ú) resources
+#endif    // ä¸­æ–‡(ç®€ä½“ï¼Œä¸­å›½) resources
 /////////////////////////////////////////////////////////////////////////////
 
 

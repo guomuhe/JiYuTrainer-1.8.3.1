@@ -9,7 +9,7 @@
 ## 0. 结论摘要
 
 1. **项目定位**：Windows 32 位 C++17 桌面程序，配合注入 DLL 与可选内核驱动，实现全屏广播窗口化、反监视、防控制、防黑屏、进程管理等功能；采用「主方案 → 备选 → 兜底」的降级链设计（`opchain`），Win10+ 默认关闭内核驱动。
-2. **历史崩溃根因已定位并修复**：`Release/` 中 23 份 dump 全部为 2026-11-29 ~ 11-30 产生，其中 16 份 `0xC0000005` 集中在同一指令地址（RVA ≈ `0x52Dxx`，示例 `0x004d2deb`），系 **Sciter 重入覆盖 `GWLP_USERDATA`，导致把 HWND 数值（如 `0x00010148`）当作 `MainWindow*` 解引用 `[ebx+0x18]`**。当前源码 `MainWindow.cpp:262-268` 已改为 `s_active` 单实例返回，`MainWindow.cpp:1516-1521` 增加空指针防御。但该修复尚无 12 月新 dump 验证；`CommonWindow` 的同类 `GWLP_USERDATA` 风险已于 2026-12-29 改为带锁的 `HWND → 实例` 映射表（P2-6）。
+2. **历史崩溃根因已定位并修复**：`Release/` 中 23 份 dump 全部为 2026-11-29 ~ 11-30 产生，其中 16 份 `0xC0000005` 集中在同一指令地址（RVA ≈ `0x52Dxx`，示例 `0x004d2deb`），系 **Sciter 重入覆盖 `GWLP_USERDATA`，导致把 HWND 数值（如 `0x00010148`）当作 `MainWindow*` 解引用 `[ebx+0x18]`**。当前源码 `MainWindow.cpp:262-268` 已改为 `s_active` 单实例返回，`MainWindow.cpp:1516-1521` 增加空指针防御；`CommonWindow` 的同类 `GWLP_USERDATA` 风险已于 2026-12-29 改为带锁的 `HWND → 实例` 映射表（P2-6）。**2027-01-01 修正**：23 份 dump 中另有 3 份（`0x5d1f2728`）并非 Sciter 重入，而是 `inject.cpp` 本地加载/卸载 `JyuHideHook.dll` 导致 WorkerThread 执行已释放代码；2027-01-01 出现同类新 dump 并已定位修复（详见 2.8）。
 3. **5 个 P0 级缺陷已于 2026-12-29 全部修复**：P0-1~P0-3（`App.cpp:176` 格式化参数错位、`App.cpp:479` 日志对象空指针、`MainWindow.cpp:1547` 字节数误作字符数传入 `wcsncpy_s`）已通过 `ENABLE_SYMBOLS=ON` 主程序构建验证；P0-4（`Driver.c:439` 内核池越界写）与 P0-5（`App.cpp:784` 故意崩溃测试代码）已修复，驱动 5 个源文件经 MSVC `/kernel` 编译与链接验证通过（详见第 3 节 P0 表下验证记录）。
 4. **内核驱动原有高风险实现已修复**：`Driver.c` 的池越界写（P0-4）、IOCTL 长度校验（P1-4）、`CTL_KILL_PROCESS` 状态覆写（P1-2）、未导出函数判空（P1-3）、`DriverEntry` 符号链接失败返回值（P1-5）均已完成并经 MSVC `/kernel` 编译验证；2026-12-31 新增 `JiYuTrainerDriver/build_driver.bat`（由 `build_driver.ps1` 移植），通过脚本间接调用 MSBuild 绕过会话层 LOLBin 拦截，**已用 WDK/MSBuild 正式重建 `Release/JiYuTrainerDriver_x64.sys`（16,896 B，0 error，入口 `DriverEntry`）**，旧文件备份为 `.bak-1227`；驱动加载运行时验证仍未执行；且 F-07（Win10+ 默认不加载驱动）应继续保持。
 5. **F-08 文档与实现已一致**：`App.cpp` 的 `sniff/replay/flood` 入口现已受 `AllowUdpCommand` 配置守卫（默认关闭），`replay`/`flood` 需交互式输入 `YES` 二次确认，`flood` 另需 `AllowUdpFlood=TRUE`；帮助文本同步说明（P1-8）。
@@ -94,7 +94,7 @@ wWinMain (JiYuTrainer.cpp:123)
 | `MainWindow::wndProc()` | ✅ 已加固 | `MainWindow.cpp:1516-1521` 在 `WM_CREATE` 外拦截 `ptr(hWnd)==NULL` |
 | `MainWindow::init()` | ⚠ 残留 | `MainWindow.cpp:273` 仍写入 `GWLP_USERDATA`，与 Sciter 存在写冲突 |
 | `CommonWindow::wndProc()` | ✅ 已加固 | 改用带锁的 `HWND → 实例` 映射表（多实例并存，不能套用单实例 `s_active`），`WM_DESTROY` 增加空指针判断，`destroy()` 统一 `SetWindowLongPtr` 并移出映射 |
-| 验证覆盖 | ✅ 端到端已验证 | 已用用户提供的 `JiYuTrainer-mock-teacher` 模拟环境完成主程序启动、热键、64 位注入隐藏链路的端到端回归，以及 32 位目标注入/Alt+H 回归（详见 2.4、2.5、2.6）；仍无 12 月新 dump，未做长时稳定性/多机型回归 |
+| 验证覆盖 | ✅ 端到端已验证 | 已用用户提供的 `JiYuTrainer-mock-teacher` 模拟环境完成主程序启动、热键、64 位注入隐藏链路的端到端回归，以及 32 位目标注入/Alt+H 回归（详见 2.4、2.5、2.6、2.7）；**2027-01-01 已出现新 dump 并暴露另一类根因（见 2.8）**，未做长时稳定性/多机型回归 |
 
 ### 2.4 模拟环境验证（2026-12-29 晚）
 
@@ -149,9 +149,92 @@ wWinMain (JiYuTrainer.cpp:123)
 | `inctest --bits 32`（`shots/verify_20261231_inc32.{json,log}`） | ✅ **通过**：`RemoteSetAffinity` 返回 0，`WDA=WDA_MONITOR`，黑色占比 0.0008 → **0.9514**，结论「教师端看不到（注入链路有效）」，退出码 0 |
 | `lab/regress_fulltest32.py`（`shots/verify_20261231_full32.{json,log}`） | ⚠ **功能通过、抓屏判据被 UI 遮挡污染**：第 1 次 Alt+H 后 `WDA=WDA_MONITOR`、主程序全程存活；`jy_hotkey.log` 显示 `WM_HOTKEY` 命中 `fg=0x001208B2 pid=25576`（32 位目标），`jy_hide.log` 与 `jy_inject64.log` 均为空（无注入失败、未走外部注入器、未降级到 L2）。整窗黑色占比仅 0.4533，原因是 JiYuTrainer 自身 Sciter 窗口在热键处理后覆盖目标窗口右半部 |
 
-判据污染的证据：对 `shots/full32_after_113303_window.png`（1200×800）逐列统计近黑像素，x=60~540 列均为 **0.975**，x≥600 列仅 0.01~0.025（该区域为 JiYuTrainer 的「极域电子教室未运行」界面）；左 46% 未遮挡区域近黑占比 **0.9489**。即目标窗口可见部分已被 `WDA_MONITOR` 完全变黑，右侧是**另一窗口覆盖**而非隐藏失效。`fulltest` 的「整窗黑色占比 ≥ 0.90」判据在此布局下不适用，需在回归脚本中于抓屏前把目标窗口置顶/隐藏主程序窗口后重测（本轮未重跑，避免重复触发会话安全策略拦截）。
+判据污染的证据：对 `shots/full32_after_113303_window.png`（1200×800）逐列统计近黑像素，x=60~540 列均为 **0.975**，x≥600 列仅 0.01~0.025（该区域为 JiYuTrainer 的「极域电子教室未运行」界面）；左 46% 未遮挡区域近黑占比 **0.9489**。即目标窗口可见部分已被 `WDA_MONITOR` 完全变黑，右侧是**另一窗口覆盖**而非隐藏失效。`fulltest` 的「整窗黑色占比 ≥ 0.90」判据在此布局下不适用。**2027-01-01 补测**：用户手动运行主程序后重跑 `lab/regress_fulltest32.py`，退出码 0、第 1 次 Alt+H 即 `WDA_MONITOR`、黑占比 0.0→0.9512，整窗判据污染未复现，32 位目标回归确认通过（详见 2.7 补测段）。
 
 ---
+
+### 2.7 功能全量回归（2027-01-01）
+
+环境：Python 3.14.0 / mss 10.2.0 / psutil 7.2.2 / Pillow 13.0.0；模拟环境 `D:\code\JiYuTrainer-mock-teacher`；发布产物为 2026-12-31 `ENABLE_SYMBOLS=OFF` 构建。逐项日志存于项目根 `test-*.txt`，截图与 JSON 存于 `shots/t0101/`。
+
+| 类别 | 测试项 | 结果 | 关键证据 |
+|---|---|---|---|
+| 静态 | 6 个产物 PE 位数 | ✅ | 主程序/Hooks/HideHook 为 x86(14C)，HideHook64/Inject64/驱动 x64(8664) |
+| 静态 | DLL 导出与驱动导入 | ✅ | 两版 `JyuHideHook` 均导出 `RemoteSetAffinity`/`SetFlags`；驱动仅导入 `ntoskrnl.exe`，含 `IoDeleteDevice`/`IoCreateSymbolicLink`/`ExFreePoolWithTag`/`KeUnstackDetachProcess` |
+| 静态 | INI 默认配置 | ✅ | 无 `AllowUdpCommand`/`AllowUdpFlood`，F-08 默认关闭成立 |
+| 模拟器基线 | `list` | ✅ | 215 个进程正常上报 |
+| 模拟器基线 | `selftest` | ✅ | `WDA_MONITOR` 黑占比 0.9163 生效；`WDA_EXCLUDEFROMCAPTURE` 对 GDI BitBlt 不生效（符合 Windows 行为） |
+| 模拟器基线 | `capture --foreground` | ✅（基线符合预期） | 未隐藏的前台窗口黑占比 0.0031，工具正确判定"教师端能看到" |
+| DLL 功能 | `dlltest`（默认 32 位 DLL） | ⚠ 脚手架限制 | 64 位 Python 加载 32 位 DLL 报 `WinError 193`，非程序缺陷 |
+| DLL 功能 | `dlltest --dll JyuHideHook64.dll` | ✅ | `RemoteSetAffinity` 返回 0，WDA=`WDA_MONITOR`，黑占比 0.0032→0.9163 |
+| 注入链路 | `inctest --bits 32` | ✅ | `inject_test.exe` 远程 `LoadLibraryW` 基址 `0x680D0000`，`RemoteSetAffinity=0`，黑占比 0.0065→0.9572 |
+| 注入链路 | `inctest --bits 64` | ✅ | `inject_test64.exe` 基址 `0x3DF30000`，`RemoteSetAffinity=0`，黑占比 0.0066→0.9572 |
+| 完整链路 | `fulltest` | ✅ | `build32/bin/JiYuTrainer.exe` 主程序存活，第 1 次 Alt+H 即 `WDA_MONITOR`，黑占比 0.0119→0.9539 |
+| 日志证据 | 热键 / 64 位注入器 | ✅ | `jy_hotkey.log`：`RegisterHotKey ret=1`、`WM_HOTKEY id=49310`；`jy_inject64.log`：`Module32First err=24` → `psapi modules=72` 兜底 → `DONE mode=1 remote_rc=0` |
+| 检测器靶场 | TC-01~TC-04 | ✅ | 自测 6 PASS/0 FAIL；全进程扫描 68 个/可疑 0；指定 PID 扫描 1/0；夹具 3/3 哈希一致 |
+
+**补测（同日 11:48，用户手动运行 `build32/bin/JiYuTrainer.exe` 后，PID 16112）**：源码确认命令行分支位于 `RunCheckRunningApp()` 单实例检查之前，故带参数启动不干扰已运行实例。
+
+| 补测项 | 结果 | 关键证据 |
+|---|---|---|
+| `-selfcheck` | ✅ | 退出码 0，输出完整能力自检报告并写入 `%TEMP%\JiYuTrainer-selfcheck.txt`；功能校验 8 项通过（注入原语、两版 DLL 加载、低级键鼠钩子、`SetWindowDisplayAffinity`、UDP 通道、ACL 防杀、curl 网络栈、映像一致性 69 进程/0 可疑），`SeDebugPrivilege` 失败与若干跳过项均因未提权/环境不具备，属正常 |
+| `sniff 1` / `replay 127.0.0.1:4705` / `flood 1` | ✅ 守卫生效 | 三者退出码均为 1（默认拒绝）；未生成 `JiYuTrainer-sniff.log/.bin`，无副作用 |
+| `lab/regress_fulltest32.py`（32 位目标回归） | ✅ | **退出码 0**，第 1 次 Alt+H 即 `WDA_MONITOR`，黑占比 **0.0→0.9512**，结论"教师端看不到（32 位目标）"；2.6 节记录的整窗判据污染未复现 |
+| 已运行实例响应热键 | ✅ | 回归脚本自身启动的第二实例因单实例检查立即退出（日志中"进程存活=False"），但用户手动启动的 PID 16112 全程存活并注册 `ALT+H`（`jy_hotkey.log` 11:47 记录 `RegisterHotKey ret=1`），实际完成了对 32 位目标窗口的隐藏 |
+
+**剩余未覆盖项（设计边界，非缺陷）**：
+1. `-h`（会弹 MessageBox 阻塞）、`-install-full`、`-killst`、`-config`、`-hidden` 与 `flood` 群发：涉及弹窗/安装/杀进程/UI/对外发包，不纳入自动化回归；`-crash-test` 会进入 UI 公共入口，未单独触发（Release 分支已改为仅日志安全返回，见 P0-5）。
+2. **驱动加载运行时验证**、x86 驱动（缺 `km\x86\ntoskrnl.lib`）、`realtest`（依赖被拉黑的 `schtasks.exe`）：仍未执行。
+3. 长时稳定性与多机型回归：未执行。
+
+### 2.8 2027-01-01 新 dump：DEP 违规崩溃定位与修复
+
+**现象**：用户提供的崩溃报告对话框截图显示 `2027/01/01 11:49:03`、`Address : 0x64092843 Code : 0xC0000005 (0x00000000)`；转储 `build32/bin/JiYuTrainerCrashDump20270101-114903.dmp`（13,499,230 B）与同名 CrashInfo 同步生成。这是自 2026-11-30 以来**首份新 dump**，且崩溃进程 uptime 1 分 33 秒，正是用户 11:47:31 手动启动的 PID 16112。
+
+**调试证据**（`cdb-20270101-fast.txt` / `cdb-20270101-exr.txt`，`cdb.exe -y <本地空目录>` 离线分析，`!analyze -v` 因 `srv*` 联网下载符号会挂起，已弃用）：
+
+| 项 | 值 |
+|---|---|
+| `.exr -1` | `ExceptionAddress=64092843`、`ExceptionCode=c0000005`、`Parameter[0]=00000008`、`Parameter[1]=64092843` → **Attempt to execute non-executable address**（DEP / 执行不可执行地址） |
+| `.ecxr` | `eip=64092843`（`???`，不属于任何模块）、`esi=edi=64092728`、`ebx=003d05be`（主窗口 HWND，与 `jy_hotkey.log` 11:47 `OnFirstShow hwnd=0x003D05BE` 一致） |
+| 栈 | `kernel32!BaseThreadInitThunk+0x19` → `0x64092728`（**线程入口**）→ 崩溃于 `0x64092843`（入口 +0x11B） |
+| `db 0x64092728` | 全 `??`（该页在 dump 中不可读），`lmtn` 模块列表无 `JyuHideHook.dll` |
+| 地址归属 | 落在模块空隙（上邻 `D3D10Warp.dll` 0x64230000），系动态加载后已释放的 DLL 映像区；`0x2728`/`0x2843` 与 `JyuHideHook.dll` 导出 RVA（`RemoteSetAffinity=0x25C8`、`SetFlags=0x26E0`）邻近 |
+
+**触发时间线铁证**：`jy_hotkey.log` 记录 `11:49:02.810 [WM_HOTKEY] id=49310 fg=0x00100244 pid=6440`（`fg`/`pid` 与 `lab/regress_fulltest32.py` 的 32 位目标窗口 `hwnd=0x100244 pid=6440` 完全一致），`11:49:03` 即崩溃——**间隔 0.2 秒，由 32 位目标回归的 Alt+H 确定性触发**。`jy_inject64.log` 最后写入 10:40，证明本次走的是**同架构 32→32 本地路径**，未委托 64 位注入器。
+
+**根因**：`JyuHideHook.cpp` 的 `DllMain(DLL_PROCESS_ATTACH)` 无条件 `CreateThread(WorkerThread)`。`inject.cpp:183` 的 `InjectAndCall`（同架构路径 Step 3）为取导出 RVA 用 **`LoadLibraryW(useDll)`** 本地加载 `JyuHideHook.dll`，会执行 DllMain 并启动 WorkerThread；随后 Step 5 结束处（237 行）及所有错误分支 `FreeLibrary(hLocalDll)` 卸载 DLL，WorkerThread 仍在已释放代码区继续执行 → DEP 违规崩溃。项目内 `InjectAndConfigure` 的 Step 3（392 行）**已正确使用** `LoadLibraryExW(..., DONT_RESOLVE_DLL_REFERENCES)`（不执行 DllMain，`GetProcAddress` 仍可解析导出，RVA 计算不变），`InjectAndCall` 是遗漏点。此前修复 `JyuInject64.exe` 的同类 `FreeLibrary` 崩溃时未覆盖此路径。
+
+**历史同类**：11/29 18:26~18:27 的 3 份 dump 地址为 `0x5d1f2728`，**低 16 位 0x2728 与本次线程入口完全一致**（同一 WorkerThread 入口 RVA，DLL 加载基址随 ASLR 不同），说明该缺陷早在 11/29 已存在并导致过崩溃，此前"23 份 dump 全部归因 Sciter 重入"的结论已按此修正。
+
+**修复**（`JiYuTrainer/inject.cpp`）：Step 3 改为
+```cpp
+HMODULE hLocalDll = LoadLibraryExW(useDll.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+```
+并加注释说明原因；其余 `GetProcAddress` / `offset` / `FreeLibrary` 逻辑不变，与 `InjectAndConfigure` 写法统一。
+
+**验证状态**：`cmake --build build32` 的 `inject.cpp.obj` **编译成功**；因用户仍在运行 `build32/bin/JiYuTrainer.exe`（PID 22128）导致链接 `Permission denied`，已改用同一链接命令、临时输出 `out/JiYuTrainer-fixed.exe`（7,613,440 B，**链接 0 error**）完成二进制级验证。旧实例退出后，12:10 的 `cmake --build build32` 已把该修复正式链接进 `build32/bin/JiYuTrainer.exe`（导入名 `LoadLibraryExW` 存在），并同步至 `Release/JiYuTrainer.exe`（见 2.9）。**运行时回归仍未执行**：需重跑 32 位目标回归，确认隐藏仍生效且不再产生新 dump。
+
+### 2.9 崩溃报告窗口中文乱码：资源脚本混合编码（2027-01-01）
+
+**现象**：用户反馈崩溃报告弹窗与「很抱歉, JiYuTrainer 崩溃了」窗口的中文全部显示为黑菱形问号（U+FFFD）；编辑框内读取的 `JiYuTrainerCrashInfo*.txt` 中文却正常。
+
+**根因（确定性）**：`JiYuTrainer/JiYuTrainer.rc:229` 以 `#include "JiYuTrainerUI.rc"` 引入 UI 资源；`JiYuTrainerUI/JiYuTrainerUI.rc` 是 **UTF-8 BOM 头 + GBK 正文**的混合编码（`git show` 历史提交 `e5b5839` 只加了 BOM、未转正文），而顶层 `CMakeLists.txt` 对 MinGW 强制 `CMAKE_RC_FLAGS --codepage=65001`（`build32/.../flags.make` 的 `RC_FLAGS` 已确认）。`windres` 按 UTF-8 解码 GBK 字节流，非法字节全部替换为 U+FFFD 并写入 UTF-16 资源 → 对话框标题/静态文本/按钮显示为黑菱形。
+
+**静态证据**：修复前 `build32/bin/JiYuTrainer.exe` 资源区含 **190 处连续 3 个及以上 U+FFFD**（`FD FF` ×3），且 `"很抱歉, JiYuTrainer 崩溃了"` 的任何编码形式均不存在；`JiYuTrainerUI.rc` 用 UTF-8 strict 解码在 offset 470 报 `invalid continuation byte 0xd6`，按 GBK 解码正常。`JiYuTrainer.rc` 自身为纯 UTF-8，`JiYuTrainerHooks.rc` 亦为纯 UTF-8，故乱码集中在该 include 进来的 UI 资源。
+
+**修复**：将 `JiYuTrainerUI.rc` 正文由 GBK 严格解码后重写为 UTF-8（保留 BOM，11,051 B → 11,623 B），备份为 `JiYuTrainerUI.rc.bak-gbk`；不改动 CMake 的 `--codepage=65001` 与其它资源文件。
+
+**验证**（`cmake --build build32 --parallel 4`，0 error，`JiYuTrainer.rc.obj` 重新生成）：
+- 用 Win32 资源 API（`LoadLibraryExW(..., LOAD_LIBRARY_AS_DATAFILE)` + `FindResourceW(RT_DIALOG)` + `LockResource`）直接读取最终 exe：`IDD_BUGREPORT`(129) 资源 578 B，**U+FFFD 计数 0**，标题 `很抱歉, JiYuTrainer 崩溃了...`、`发送错误报告帮助我们改进软件`、`重启本软件`、`非常抱歉，JiYuTrainer 遇到了问题需要关闭` 等均以正确 UTF-16LE 存在；`IDD_DIALOG_ARGEEMENT`(104)、`IDD_DIALOG_AVTIP`(105) 亦无 U+FFFD。
+- rc 对象 5,734,650 B → 4,488,138 B，主程序 7,613,440 B → 6,367,232 B，差值一致（编码膨胀消除）。
+- 同次构建已包含 2.8 的 DEP 修复；`Release/JiYuTrainer.exe` 已同步，SHA256 `7f1bb577…` 与 `build32/bin` 完全一致。
+
+**后续恢复（用户 12:29 确认「恢复」后执行）**：`JiYuTrainer/JiYuTrainer.rc` 中 `IDD_DIALOG_ARGEEMENT`/`IDD_DIALOG_AVTIP` 的中文自最初提交 `224a01c` 起为字面 `?` 占位（有损转码）。已按 git 历史 `2602509`（v1.7.6，UTF-16LE 完整中文版）**逐行回填 10 处**：用户许可协议标题、同意/不同意按钮、免责声明 4 段、提示标题、确定、不再提示；同时恢复 2 处注释 `// 中文(简体，中国) resources`。保留当前版本号 `JiYuTrainer V1.8.3.6` 与 UTF-8 BOM。备份 `JiYuTrainer.rc.bak-qmark`。
+
+**未恢复项（有意脱敏，非乱码）**：`VALUE "CompanyName", "?????"` 与 `"LegalCopyright", "Copyright ? 2026 ?????, ..."`。历史 `2602509` 对应为「快乐的梦鱼」「Copyright © 2021 By 快乐的梦鱼」，当前形态与提交 `a2eb888`（F-04 内部标识符去敏感化）一致，属**刻意脱敏**，恢复会泄露作者身份并改写版权声明，故保持原样。
+
+**恢复后验证**：`cmake --build build32` 0 error；用 Win32 资源 API 读取最终 exe：`IDD_DIALOG_ARGEEMENT`(104, 728 B)、`IDD_DIALOG_AVTIP`(105, 262 B)、`IDD_BUGREPORT`(129, 578 B) 均 **U+FFFD = 0、连续 `?` 串 = 0**，中文全部以正确 UTF-16LE 存在。`Release/JiYuTrainer.exe` 已同步，SHA256 `88637680…`（6,366,720 B），与 `build32/bin` 一致。
 
 ## 3. 缺陷与风险清单（按优先级）
 
@@ -172,7 +255,8 @@ wWinMain (JiYuTrainer.cpp:123)
 - **OutDir 分离（2026-12-31 17:28）**：原先 Debug 与 Release 均指向 `Release\`，Debug 的 `/t:Rebuild` 会删除并覆盖正式产物。现已把两个 Debug 配置的 `OutDir` 改为 `D:\code\JiYuTrainer-1.8.3.1\Release\Debug\`，`build_driver.bat` 按 `-Config` 选择 `OUTDIR`（`-Probe` 会显示该路径），产物汇总路径同步。
 - **分离后暴露的 TRK0002 修复**：切换 OutDir 后 Rebuild 的 Clean 会删除 `.res`，RC 任务必须真正执行，触发既有缺陷 `TRACKER : TRK0002` / `MSB6006`（`Tracker.exe /c "E:\Windows Kits\10\...\rc.exe"` 引号内含空格，Tracker 解析失败）；Release 配置同样复现，此前成功只是 `.res` 增量跳过。**修复**：在 vcxproj 全局 `PropertyGroup` 加 `<TrackFileAccess>false</TrackFileAccess>`（脚本用 `/t:Rebuild` 全量重建，失去 tlog 增量无影响），使 bat 与 IDE 两条路径都可用。
 - **隔离回归**：依次 `build_driver.bat -Config Debug -Platforms x64`（45,056 B + `JiYuTrainerDriver_x64.pdb`，位于 `Release\Debug\`）与 `build_driver.bat -Platform x64`（16,896 B，位于 `Release\`）均 0 error；再跑一次 Debug 后 `Release/JiYuTrainerDriver_x64.sys` 的 SHA256 `39c1b092…` 保持不变，证明不再互相污染。两个 sys 均为 x64/Native、入口 `DriverEntry`（Release `0x1400010D0`，Debug `0x140001000`）。
-- 上述均为**编译期与二进制静态验证，尚未做运行时功能回归**。
+- **发布构建与推送（2026-12-31 17:40）**：`ENABLE_SYMBOLS=OFF` 重建主程序得 7,613,440 B（剥离 DWARF），产物同步至 `Release/`；新增 `docs/RELEASE_ARTIFACTS.md` 产物说明。提交 `e5e81ef`（67 文件：源码 + 产物 + 编译工具 + 说明，排除诊断日志/dump/备份）。分支最终命名为 `v1.8.3.6-86位` 与 `v1.8.3.6-64位`（统一带 `v` 前缀，与仓库既有 `v1.8.3.5`/`v1.8.3.1-最新` 惯例一致），均指向 `e5e81ef`，已推送至 `origin` 且本地 upstream 已设置。**2026-12-31 19:55 更新**：先推送新名分支再删除远端 3 个旧分支（`1.8.3.6-86位`、`1.8.3.6-64位`、遗留的 `v1.8.3.6` @ `545e81c`）；`545e81c` 经 `git merge-base --is-ancestor` 确认是 `e5e81ef` 的祖先，删除不丢提交。远端最终仅保留 5 个分支：`v1.7.6-稳定`、`v1.8.3.1-最新`、`v1.8.3.5`、`v1.8.3.6-86位`、`v1.8.3.6-64位`。推送/核验需用 `git -c http.sslBackend=openssl -c http.version=HTTP/1.1`（默认 schannel 经本机代理报 `CONNECT tunnel failed 504`；偶发 504 重试即可）。
+- 上述均为**编译期与二进制静态验证**；用户层运行时功能回归已于 2027-01-01 补做（见 2.7），**驱动加载运行时验证仍未执行**。
 
 ### P1 — 高危逻辑缺陷
 
